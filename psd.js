@@ -1,0 +1,93 @@
+// Opens and saves Photoshop files. The reader (ag-psd, MIT) loads only when a PSD is used.
+const lib = () => (lib.p ||= new Promise((ok, no) => { const s = el('script', { src: 'psdlib.js', onload: () => ok(window.PSD), onerror: () => { lib.p = null; no(new Error('Could not load the PSD reader. Check your connection')); } }); document.head.append(s); }));
+const PS_BLEND = { 'color burn': 'color-burn', 'color dodge': 'color-dodge', 'linear dodge': 'lighter', 'soft light': 'soft-light', 'hard light': 'hard-light' }, PLAIN_BLENDS = ['normal', 'multiply', 'darken', 'screen', 'lighten', 'overlay', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity'];
+const toHex = (c, or = '#000000') => { if (!c) return or; const h2 = (v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0'); if ('r' in c) return '#' + h2(c.r) + h2(c.g) + h2(c.b); if ('fr' in c) return '#' + h2(c.fr * 255) + h2(c.fg * 255) + h2(c.fb * 255); if ('c' in c) { const k = 1 - c.k / 100, f = (v) => 255 * (1 - v / 100) * k; return '#' + h2(f(c.c)) + h2(f(c.m)) + h2(f(c.y)); } if ('k' in c) { const v = 255 * (1 - c.k / 100); return '#' + h2(v) + h2(v) + h2(v); } return or; };
+const px1 = (u) => (typeof u === 'number' ? u : u?.value ?? 0), flipAngle = (a = 0) => ((180 - a) % 360 + 360) % 360, live2 = (e) => (Array.isArray(e) ? e : e ? [e] : []).filter((q) => q.enabled !== false && q.present !== false);
+
+/* ---------- opening ---------- */
+function psStyles(l, fx, miss) { // Photoshop's layer effects, as this editor's own
+  if (!fx || fx.disabled) return; const pct = (q, d = 1) => Math.round((q.opacity ?? d) * 100);
+  for (const q of live2(fx.stroke).slice(0, 1)) { if (q.color) { l.ol = Math.round(px1(q.size)); l.olc = toHex(q.color); } else miss.add('gradient strokes'); }
+  for (const q of live2(fx.dropShadow).slice(0, 1)) Object.assign(l, { sh: pct(q), shb: px1(q.size), shd: px1(q.distance), sha: flipAngle(q.angle), shc: toHex(q.color) });
+  for (const q of live2(fx.innerShadow).slice(0, 1)) Object.assign(l, { is: pct(q), isb: px1(q.size), isd: px1(q.distance), isa: flipAngle(q.angle), isc: toHex(q.color) });
+  for (const q of live2(fx.outerGlow)) Object.assign(l, { gl: px1(q.size) / 2, gls: pct(q), glc: toHex(q.color, '#ffffff') });
+  for (const q of live2(fx.innerGlow)) Object.assign(l, { ig: pct(q), igb: px1(q.size), igc: toHex(q.color, '#ffffff') });
+  for (const q of live2(fx.solidFill).slice(0, 1)) Object.assign(l, { ov: pct(q), ovc: toHex(q.color) });
+  for (const q of live2(fx.gradientOverlay).slice(0, 1)) { const s = q.gradient?.colorStops; if (!s?.length) continue; const [a, b] = [toHex(s[0].color), toHex(s.at(-1).color)]; Object.assign(l, { go: pct(q), goc: q.reverse ? b : a, goc2: q.reverse ? a : b, goa: ((-(q.angle ?? 90)) % 360 + 360) % 360 }); }
+  if (live2(fx.bevel).length) miss.add('bevel'); if (live2(fx.satin).length) miss.add('satin'); if (live2(fx.patternOverlay).length) miss.add('pattern overlay');
+}
+function psAdjust(a) {
+  const n = { type: 'adjust' };
+  if (a.type === 'invert') n.inv = true;
+  else if (a.type === 'levels') { const c = a.channels?.[0]; if (!c || c.shadowOutput || c.highlightOutput < 255) return null; n.lb = c.shadowInput; n.lw = c.highlightInput; n.lg = c.midtoneInput > 9.99 ? c.midtoneInput / 100 : c.midtoneInput; }
+  else if (a.type === 'curves') { const c = a.channels?.[0]; if (!c?.length) return null; n.cv = c.map((q) => [q.input, q.output]); }
+  else if (a.type === 'hue/saturation') { if (a.colorize || !a.master) return null; n.hu = a.master.hue; n.sa = a.master.saturation; n.br = a.master.lightness * .6; }
+  else if (a.type === 'brightness/contrast') { n.br = (a.brightness || 0) * .4; n.co = (a.contrast || 0) * .5; }
+  else if (a.type === 'vibrance') { n.vi = a.vibrance || 0; n.sa = a.saturation || 0; }
+  else if (a.type === 'black & white') n.sa = -100; else return null;
+  return n;
+}
+function vectorPixels(q, w, h) { // a shape or colour layer saved without pixels
+  const f = q.vectorFill; if (!f || (f.type !== 'color' && !f.colorStops)) return null; const cv = canvas(w, h), g = cv.getContext('2d'); g.fillStyle = toHex(f.type === 'color' ? f.color : f.colorStops[0].color);
+  if (f.colorStops) { const a = -(f.angle ?? 90) * Math.PI / 180, x = Math.cos(a) * w / 2, y = Math.sin(a) * h / 2, r = g.createLinearGradient(w / 2 - x, h / 2 - y, w / 2 + x, h / 2 + y); for (const s of f.colorStops) r.addColorStop(Math.max(0, Math.min(1, s.location)), toHex(s.color)); g.fillStyle = r; }
+  const ps = q.vectorMask?.paths; if (!ps?.length) { g.fillRect(0, 0, w, h); return cv; }
+  g.beginPath(); for (const { knots, open } of ps) { if (!knots.length) continue; const P = knots.map((k) => k.points); g.moveTo(P[0][2], P[0][3]); for (let i = 1; i < P.length + (open ? 0 : 1); i++) { const a = P[i - 1], b = P[i % P.length]; g.bezierCurveTo(a[4], a[5], b[0], b[1], b[2], b[3]); } } g.fill('evenodd'); return cv;
+}
+const solidBox = (cv) => { const { width: w, height: h } = cv, d = cv.getContext('2d').getImageData(0, 0, w, h).data; let a = w, b = h, c1 = -1, e = -1; for (let y = 0, i = 3; y < h; y++) for (let x = 0; x < w; x++, i += 4) if (d[i] > 40) { if (x < a) a = x; if (x > c1) c1 = x; if (y < b) b = y; if (y > e) e = y; } return c1 < 0 ? null : [a, b, c1 + 1, e + 1]; };
+function fontFor(ps) { // PostScript name to a face this editor has, or one installed on this computer
+  const flat = (s) => s.toLowerCase().replace(/[^a-z0-9]/g, ''), [fam, style = ''] = ps.split('-'), name = flat(fam), hit1 = Object.keys(FONTS).find((k) => { const n = flat(FONTS[k][0].replace('Geist Bold', 'Geist')); return n === name || n === flat(ps); }), w = /black|heavy/i.test(style) ? 900 : /extrabold|ultra/i.test(style) ? 800 : /semi|demi/i.test(style) ? 600 : /bold/i.test(style) ? 700 : 400;
+  if (hit1 && (hit1.startsWith('own:') || hit1.startsWith('sys:') || FONTS[hit1][1] === w)) return hit1;
+  const plain1 = fam.replace(/(PS)?MT$|PS$/, '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/,.*$/, ''), g = canvas(1, 1).getContext('2d'), wide1 = (f) => { g.font = `${w} 80px ${f}`; return g.measureText('mmMWwli10@&Qg').width; };
+  if (w === 400 && ['monospace', 'serif'].every((b) => wide1(`"${plain1}", ${b}`) !== wide1(b))) { const k = 'sys:' + plain1; FONTS[k] ||= [plain1, 400]; return k; } return null;
+}
+async function psText(q, l, miss) { // live text when the font is here, so it looks as it did; otherwise its pixels
+  const t = q.text; if (!t?.text?.trim() || (t.warp && t.warp.style && t.warp.style !== 'none') || t.orientation === 'vertical') return null; const runs = t.styleRuns?.length ? t.styleRuns : [{ length: t.text.length, style: {} }], base = { ...t.style, ...runs[0].style }, name = base.font?.name || t.style?.font?.name; if (!name) return null;
+  const font = fontFor(name); if (!font) { miss.add(`text in ${name}, which isn’t on this computer, kept as a picture`); return null; } if (FONTS[font] && !loaded.has(font) && !/^(sys|own):/.test(font)) { await document.fonts.load(`${FONTS[font][1]} 40px "${FONTS[font][0]}"`).catch(() => {}); loaded.add(font); fontTick++; }
+  const m = t.transform || [1, 0, 0, 1, 0, 0], k = Math.hypot(m[2], m[3]) || 1, size = (base.fontSize || 12) * k, words1 = t.text.replace(/\r\n?|\u0003/g, '\n').replace(/\n+$/, ''), just = t.paragraphStyle?.justification || t.paragraphStyleRuns?.[0]?.style?.justification || 'left', n = text(words1, 0, 0, size, { font, c: toHex(base.fillColor), align: /^(center|right)$/.test(just) ? just : 'left', lh: base.leading && base.autoLeading === false ? base.leading / (base.fontSize || 12) : 1.2, ls: (base.tracking || 0) / 1000 * size, caps: base.fontCaps === 2 }); n.name = l.name;
+  if (base.fauxItalic) n.i = true; if (base.underline) n.u = true; const st = []; for (const r of runs) { const s = { ...t.style, ...r.style }, o = {}, c1 = toHex(s.fillColor), z = (s.fontSize || base.fontSize) / (base.fontSize || 12); if (c1 !== n.c) o.c = c1; if (Math.abs(z - 1) > .01) o.z = z; if (s.font?.name && s.font.name !== name) { const f2 = fontFor(s.font.name); if (!f2) { miss.add(`text in ${s.font.name}, which isn’t on this computer, kept as a picture`); return null; } o.font = f2; } const one1 = Object.keys(o).length ? o : PLAIN; for (let i = 0; i < r.length; i++) st.push(one1); } keepRuns(n, st.slice(0, words1.length));
+  const rot = Math.round(Math.atan2(m[1], m[0]) * 1800 / Math.PI) / 10; if (rot) n.rot = rot; fitText(n); n.x = l.x; n.y = l.y; const z = Math.min(1, 1200 / Math.max(n.w, n.h)), pad = Math.ceil(n.size), cv = canvas((n.w + pad * 2) * z, (n.h + pad * 2) * z); compose(cv, [{ ...n, rot: 0, x: n.w / 2 + pad, y: n.h / 2 + pad }], z); const b = solidBox(cv); // line its ink up with where Photoshop drew it
+  if (b) { const [u, v] = turn((b[0] + b[2]) / 2 / z - pad - n.w / 2, (b[1] + b[3]) / 2 / z - pad - n.h / 2, rot); n.x -= u; n.y -= v; } return n;
+}
+async function openPSD(f) {
+  say('Opening…', true); await new Promise((r) => setTimeout(r, 30));
+  try {
+    const { readPsd } = await lib(), d = readPsd(await f.arrayBuffer(), { skipThumbnail: true, skipLinkedFilesData: true }), miss = new Set(), made = [], w0 = W, h0 = H; setSize(d.width, d.height);
+    const pic = (cv, x, y, name) => ({ type: 'image', id: newId(), name, asset: putPic(cv), src: [0, 0, cv.width, cv.height], x: x + cv.width / 2, y: y + cv.height / 2, w: cv.width, h: cv.height, rad: 0, ol: 0, olc: '#ffffff' });
+    const walk = async (list1, inFolder, hidden, opq) => {
+      for (const q of list1) {
+        const name = (q.name || 'Layer').slice(0, 60);
+        if (q.children) { if (!q.children.length) continue; if (q.mask?.canvas && !q.mask.disabled) miss.add('a folder mask'); let id = inFolder; const g = { type: 'group', id: newId(), name, ...(q.hidden ? { hide: true } : {}), ...(q.opacity < 1 ? { op: q.opacity } : {}), ...(q.opened === false ? { shut: true } : {}) }; if (!inFolder) id = g.id; await walk(q.children, id, inFolder ? hidden || q.hidden : false, inFolder ? opq * (q.opacity ?? 1) : 1); if (!inFolder) made.push(g); continue; } // folders inside folders join the outer one
+        let l, L = q.left || 0, T = q.top || 0, cv = q.canvas;
+        if (q.adjustment) { const a = psAdjust(q.adjustment); if (!a) { miss.add(`the ${q.adjustment.type} adjustment`); continue; } l = { ...a, id: newId(), name, x: W / 2, y: H / 2, w: W, h: H }; cv = null; L = T = 0; }
+        else { if (!cv || !cv.width || !cv.height) { cv = vectorPixels(q, W, H); L = T = 0; } if (!cv) continue; l = pic(cv, L, T, name); const t = q.text && await psText(q, l, miss); if (t) { t.id = l.id; assets.delete(l.asset); l = t; } psStyles(l, q.effects, miss); }
+        const m = q.mask; if (m?.canvas && !m.disabled) { const bw = l.type === 'image' ? cv.width : l.w, bh = l.type === 'image' ? cv.height : l.h, X = l.type === 'image' ? L : l.x - l.w / 2, Y = l.type === 'image' ? T : l.y - l.h / 2; if (l.rot) miss.add('a mask on turned text'); else { const n = canvas(bw, bh), g = n.getContext('2d'), base = m.defaultColor ?? 0; g.fillStyle = `rgb(${base},${base},${base})`; g.fillRect(0, 0, n.width, n.height); g.drawImage(m.canvas, (m.left || 0) - X, (m.top || 0) - Y); const im = g.getImageData(0, 0, n.width, n.height), p = im.data; for (let i = 0; i < p.length; i += 4) { p[i + 3] = p[i]; p[i] = p[i + 1] = p[i + 2] = 0; } g.putImageData(im, 0, 0); setMask(l, n); } }
+        const b = q.blendMode; if (b && b !== 'normal' && b !== 'pass through') { if (PS_BLEND[b] || PLAIN_BLENDS.includes(b)) l.blend = PS_BLEND[b] || b; else miss.add(`the ${b} blend mode`); }
+        const op = (q.opacity ?? 1) * opq * (q.fillOpacity !== undefined && !q.effects ? q.fillOpacity : 1); if (op < 1) l.op = op; if (q.hidden || hidden) l.hide = true; if (q.clipping) l.clip = true; if (inFolder) l.in = inFolder; made.push(l);
+      }
+    };
+    try { await walk(d.children || [], null, false, 1); if (!made.some((l) => l.type !== 'group' && l.type !== 'adjust') && d.canvas) { made.length = 0; made.push(pic(d.canvas, 0, 0, 'Background')); } } finally { setSize(w0, h0); }
+    if (!made.length) throw new Error('That PSD has no layers this editor can read'); const guides = (d.imageResources?.gridAndGuidesInformation?.guides || []).map((g) => [g.direction === 'vertical' ? 'x' : 'y', g.location]);
+    newDoc({ name: f.name.replace(/\.\w+$/, '').slice(0, 60), W: d.width, H: d.height, layers: made, lines: guides }); $('note').classList.remove('on');
+    if (miss.size) open1('Opened with some differences', el('p', { textContent: 'These parts of the PSD aren’t supported here, so they were left out or changed:' }), el('ul', { className: 'miss' }, ...[...miss].slice(0, 12).map((t) => el('li', { textContent: t[0].toUpperCase() + t.slice(1) }))), el('div', { className: 'foot' }, el('button', { className: 'main', textContent: 'OK', onclick: () => sheet.close() })));
+  } catch (e) { console.warn(e); say(/color mode|CMYK|bit/i.test(e.message) ? 'Only RGB PSD files can be opened. In Photoshop, change the mode to RGB, 8 bits' : e.message.length < 90 ? e.message : 'Could not open that PSD'); }
+}
+
+/* ---------- saving ---------- */
+async function packPSD() {
+  const { writePsd } = await lib(); await needFonts(); const c1 = (h) => { const [r, g, b] = rgb(h); return { r, g, b }; }, u = (v) => ({ units: 'Pixels', value: Math.round(v || 0) }), back = Object.fromEntries(Object.entries(PS_BLEND).map(([a, b]) => [b, a])), left = new Set(), kids = new Map(), top = [];
+  for (const l of layers) {
+    const o = { name: l.name, opacity: l.op ?? 1, hidden: !!l.hide, blendMode: back[l.blend] || (l.blend && l.blend !== 'source-over' ? l.blend : 'normal'), clipping: !!l.clip };
+    if (l.type === 'group') { top.push({ ...o, blendMode: 'pass through', clipping: false, opened: !l.shut, children: kids.get(l.id) || [] }); continue; }
+    const to = l.in ? kids.get(l.in) || kids.set(l.in, []).get(l.in) : top;
+    if (l.type === 'adjust') { const a = l.inv ? { type: 'invert' } : l.cv ? { type: 'curves', channels: [l.cv.map(([input, output]) => ({ input: Math.round(input), output: Math.round(output) }))] } : l.lb || (l.lw ?? 255) < 255 || (l.lg ?? 1) !== 1 ? { type: 'levels', channels: Array.from({ length: 1 }, () => ({ shadowInput: Math.round(l.lb || 0), highlightInput: Math.round(l.lw ?? 255), shadowOutput: 0, highlightOutput: 255, midtoneInput: l.lg ?? 1 })) } : l.vi ? { type: 'vibrance', vibrance: l.vi, saturation: l.sa || 0 } : l.hu || l.sa ? { type: 'hue/saturation', master: { hue: Math.round(l.hu || 0), saturation: Math.round(l.sa || 0), lightness: 0 } } : l.br || l.co ? { type: 'brightness/contrast', brightness: Math.round((l.br || 0) / .4), contrast: Math.round((l.co || 0) / .5) } : null; if (a) to.push({ ...o, adjustment: a }); else left.add(l.name); continue; }
+    const bare = { ...l, op: 1, blend: undefined, hide: false, clip: undefined, in: undefined, sh: 0, gl: 0, is: 0, ig: 0, go: 0, ov: 0, ...(l.type === 'text' ? {} : { ol: 0 }), mask: undefined }, page1 = canvas(W, H); compose(page1, [bare], 1); const b = anyBox(page1); if (!b) continue; const [x, y, X, Y] = b, cv = canvas(X - x, Y - y); cv.getContext('2d').drawImage(page1, -x, -y); Object.assign(o, { left: x, top: y, right: X, bottom: Y, canvas: cv });
+    if (l.mask && !l.nomask) { const show = { ...bare, type: 'fill', kind: 'solid', c: '#ffffff', mask: l.mask, rad: 0, ...Object.fromEntries(ADJUSTS.map((k) => [k, undefined])) }, mc = canvas(W, H), g = mc.getContext('2d'); if (l.type === 'image') { const a = assets.get(l.asset), white = canvas(a.w, a.h), z = white.getContext('2d'); z.fillStyle = '#fff'; z.fillRect(0, 0, a.w, a.h); const id = putPic(white); compose(mc, [{ ...show, type: 'image', kind: undefined, asset: id, src: l.src }], 1); assets.delete(id); } else compose(mc, [show], 1); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.globalCompositeOperation = 'source-over'; o.mask = { left: 0, top: 0, right: W, bottom: H, defaultColor: 0, canvas: mc }; }
+    const fx = {}, on = { enabled: true, present: true, showInDialog: true }; if (l.ol && l.type !== 'text') fx.stroke = [{ ...on, size: u(l.ol), position: 'outside', fillType: 'color', blendMode: 'normal', opacity: 1, color: c1(l.olc) }];
+    if (l.sh) fx.dropShadow = [{ ...on, size: u(l.shb), distance: u(l.shd), angle: flipAngle(l.sha ?? 90), color: c1(l.shc), blendMode: 'normal', opacity: l.sh / 100, useGlobalLight: false, choke: u(0) }]; if (l.is) fx.innerShadow = [{ ...on, size: u(l.isb), distance: u(l.isd), angle: flipAngle(l.isa ?? 90), color: c1(l.isc), blendMode: 'normal', opacity: l.is / 100, useGlobalLight: false, choke: u(0) }];
+    if (l.gl) fx.outerGlow = { ...on, size: u(l.gl * 2), color: c1(l.glc), blendMode: 'normal', opacity: (l.gls ?? 80) / 100, choke: u(0) }; if (l.ig) fx.innerGlow = { ...on, size: u(l.igb), color: c1(l.igc), blendMode: 'normal', opacity: l.ig / 100, choke: u(0), source: 'edge' }; if (l.ov) fx.solidFill = [{ ...on, blendMode: 'normal', color: c1(l.ovc), opacity: l.ov / 100 }];
+    if (l.go) fx.gradientOverlay = [{ ...on, blendMode: 'normal', opacity: l.go / 100, align: true, scale: 100, type: 'linear', angle: ((-(l.goa ?? 90)) % 360 + 360) % 360, gradient: { name: 'Custom', type: 'solid', smoothness: 4096, colorStops: [{ color: c1(l.goc), location: 0, midpoint: 50 }, { color: c1(l.goc2), location: 1, midpoint: 50 }], opacityStops: [{ opacity: 1, location: 0, midpoint: 50 }, { opacity: 1, location: 1, midpoint: 50 }] } }]; if (Object.keys(fx).length) o.effects = fx; to.push(o);
+  }
+  const all = canvas(W, H); compose(all, layers, 1); const buf = writePsd({ width: W, height: H, children: top, canvas: all, imageResources: { gridAndGuidesInformation: { guides: lines.map(([a, v]) => ({ location: v, direction: a === 'x' ? 'vertical' : 'horizontal' })) } } }, { generateThumbnail: true }); return { blob: new Blob([buf], { type: 'image/vnd.adobe.photoshop' }), left };
+}
+const anyBox = (cv) => { const { width: w, height: h } = cv, d = cv.getContext('2d').getImageData(0, 0, w, h).data; let a = w, b = h, c1 = -1, e = -1; for (let y = 0, i = 3; y < h; y++) for (let x = 0; x < w; x++, i += 4) if (d[i]) { if (x < a) a = x; if (x > c1) c1 = x; if (y < b) b = y; if (y > e) e = y; } return c1 < 0 ? null : [a, b, c1 + 1, e + 1]; };
+async function savePSD() { say('Saving PSD…', true); await new Promise((r) => setTimeout(r, 30)); try { const { blob, left } = await packPSD(); give(blob, title() + '.psd'); say(left.size ? `Saved. Not included: ${[...left].slice(0, 3).join(', ')}` : 'Saved as PSD'); } catch (e) { console.warn(e); say('Could not save the PSD'); } }

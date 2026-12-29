@@ -228,7 +228,7 @@ function wandLayer(x, y) { // the selected layer, or the one under the pointer i
 }
 function useWand(x, y, e) { const l = wandLayer(x, y); if (!l && !wand.all) return say('No layer selected'); const how = joining(e), old = area; area = join(old, similar(x, y, wand.all ? null : l), how); wandAt = { x, y, how, old, area }; options(); redraw(); }
 function againWand() { if (!wandAt || !area || wandAt.area !== area) return; const l = one(); if (!l && !wand.all) return; area = wandAt.area = join(wandAt.old, similar(wandAt.x, wandAt.y, wand.all ? null : l), wandAt.how); redraw(); }
-function magicErase(x, y) { const l = wandLayer(x, y); if (!l) return say('No layer selected'); if (l.lock) return say('The layer is locked'); const a = similar(x, y, wand.all ? null : l); if (!a) return; const { m, g } = openMask(l); g.globalCompositeOperation = 'destination-out'; trace(g, a); setMask(l, m); commit(); refresh(); }
+function magicErase(x, y) { const l = wandLayer(x, y); if (!l) return say('No layer selected'); if (l.lock) return say('The layer is locked'); const a = region(l, x, y); if (!a) return; const { m, g } = openMask(l); g.globalCompositeOperation = 'destination-out'; trace(g, a); setMask(l, m); commit(); refresh(); }
 
 /* ---------- Paint Bucket ---------- */
 function region(l, x, y) { let a = x === undefined ? { img: picture(area || [[0, 0], [W, 0], [W, H], [0, H]]) } : similar(x, y, wand.all ? null : l); if (a && area && x !== undefined) { const g = a.img.getContext('2d'); g.globalCompositeOperation = 'destination-in'; trace(g, area); g.globalCompositeOperation = 'source-over'; } return a; }
@@ -297,15 +297,15 @@ async function cutOut(l) {
 }
 let clip = [], clipPic = null;
 addEventListener('paste', (e) => {
-  if (e.target.matches('input,textarea')) return; const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/')), t = e.clipboardData.getData('text/plain');
-  if (files.length) files.forEach((f) => addPhoto(f)); else if (t === 'thumbnail-pixels' && clipPic) add(structuredClone(clipPic)); else if (t === 'thumbnail-layers' && clip.length) duplicate(clip); else if (t.trim()) addText({ text: t.trim().slice(0, 200) }); e.preventDefault();
+  if (e.target.matches('input,textarea') || sheet.open) return; const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/')), t = e.clipboardData.getData('text/plain');
+  if (atHome()) { if (files.length) { e.preventDefault(); openAny(files[0]); } return; } if (files.length) files.forEach((f) => addPhoto(f)); else if (t === 'thumbnail-pixels' && clipPic) add(structuredClone(clipPic)); else if (t === 'thumbnail-layers' && clip.length) duplicate(clip); else if (t.trim()) addText({ text: t.trim().slice(0, 200) }); e.preventDefault();
 });
 for (const kind of ['copy', 'cut']) addEventListener(kind, (e) => {
   if (e.target.matches?.('input,textarea') || String(getSelection())) return; if (area) { copyArea(kind === 'cut', false); e.clipboardData.setData('text/plain', 'thumbnail-pixels'); return e.preventDefault(); }
   if (!chosen().length) return; clip = structuredClone(chosen()); e.clipboardData.setData('text/plain', 'thumbnail-layers'); e.preventDefault(); if (kind === 'cut') remove();
 });
 addEventListener('dragover', (e) => e.dataTransfer.types.includes('Files') && e.preventDefault());
-addEventListener('drop', (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); for (const f of e.dataTransfer.files) if (/\.(thumb|json)$/.test(f.name)) openProject(f); else addPhoto(f); });
+addEventListener('drop', (e) => { if (!e.dataTransfer.files.length) return; e.preventDefault(); for (const f of e.dataTransfer.files) if (atHome() || /\.(thumb|json|psd|psb)$/i.test(f.name)) openAny(f); else addPhoto(f); });
 
 /* ---------- saving ---------- */
 const toBlob = (cv, type, q) => new Promise((ok) => cv.toBlob(ok, type, q));
@@ -337,7 +337,8 @@ async function restore(id, blob) { if (id.startsWith('own:')) return useFont(id.
 async function openProject(f) {
   try { const d = JSON.parse(await f.text()); if (d.app !== 'thumbnail-maker' || !d.layers.every(known)) throw 0; for (const [id, u] of Object.entries(d.files)) { if (!/^data:/.test(u)) throw 0; const [head, body] = u.split(','), raw = atob(body); await restore(id, new Blob([Uint8Array.from(raw, (x) => x.charCodeAt(0))], { type: head.slice(5).split(';')[0] })); } newDoc({ name: String(d.name || f.name.replace(/\.\w+$/, '')).slice(0, 60), W: +d.W || 1920, H: +d.H || 1080, layers: d.layers, lines: Array.isArray(d.lines) ? d.lines.filter((q) => (q[0] === 'x' || q[0] === 'y') && isFinite(q[1])) : [] }); needFonts(); } catch (e) { console.warn(e); say('Not a .thumb project file'); }
 }
-$('pickp').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) (f.type.startsWith("image/") ? openPicture : openProject)(f); };
+$('pickp').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) openAny(f); };
+async function openAny(f) { await begun; return (/\.ps[db]$/i.test(f.name || '') ? openPSD : /\.(thumb|json)$/i.test(f.name || '') ? openProject : openPicture)(f); }
 
 /* ---------- the draft is kept in this browser, so a refresh loses nothing ---------- */
 const db = new Promise((ok) => { try { const r = indexedDB.open('thumbnail-maker', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); } catch (_) { ok(null); } });
@@ -348,11 +349,11 @@ const hold = () => { if (docs[di]) Object.assign(docs[di], { layers, sel, past, 
 function showDoc(i) {
   if (dye) dye.end(true); if (typing1) endText(); hold(); di = i; const d = docs[i]; ({ layers, sel, past, next, now, names, zoom, px, py, fitted, area, lines } = d); setSize(d.W, d.H); cropBox = null; maskOn = null; if (fitted) fit(); else put(); if (tool === 'crop') startCrop(); $('style').hidden = true; tabs(); needFonts(); refresh(); keepDraft();
 }
-function newDoc({ name = 'New Project', W: w, H: h, layers: list1, lines: ln = [] }) {
-  if (typing1) endText(); hold(); const now1 = JSON.stringify({ W: w, H: h, layers: list1 }); docs.push({ name, layers: list1, sel: new Set(), past: [], next: [], now: now1, safe: now1, names: ['New'], W: w, H: h, zoom: .5, px: 0, py: 0, fitted: true, area: null, lines: ln }); showDoc(docs.length - 1);
+function newDoc({ fresh = false, name = 'New Project', W: w, H: h, layers: list1, lines: ln = [] }) {
+  if (typing1) endText(); hold(); if (docs.length === 1 && docs[0].fresh && !past.length && now === docs[0].safe) { docs.length = 0; di = -1; } const now1 = JSON.stringify({ W: w, H: h, layers: list1 }); docs.push({ name, fresh, layers: list1, sel: new Set(), past: [], next: [], now: now1, safe: now1, names: ['New'], W: w, H: h, zoom: .5, px: 0, py: 0, fitted: true, area: null, lines: ln }); showDoc(docs.length - 1); if (!fresh) leaveHome();
 }
 function closeDoc(i) {
-  const d = docs[i], state = i === di ? now : d.now, go = () => { if (sheet.open) sheet.close(); if (docs.length === 1) { docs.length = 0; di = -1; newDoc({ W: 1920, H: 1080, layers: blank(1920, 1080) }); return newSheet(); } hold(); docs.splice(i, 1); const to = i < di ? di - 1 : Math.min(di, docs.length - 1); di = -1; showDoc(to); };
+  const d = docs[i], state = i === di ? now : d.now, go = () => { if (sheet.open) sheet.close(); if (docs.length === 1) { docs.length = 0; di = -1; newDoc({ fresh: true, W: 1920, H: 1080, layers: blank(1920, 1080) }); return goHome(); } hold(); docs.splice(i, 1); const to = i < di ? di - 1 : Math.min(di, docs.length - 1); di = -1; showDoc(to); };
   if (state === d.safe) return go(); open1('Close Project', el('p', { textContent: `Save changes to “${d.name}” before closing?` }), el('div', { className: 'foot' }, el('button', { textContent: 'Don’t Save', onclick: go }), el('button', { textContent: 'Cancel', onclick: () => sheet.close() }), el('button', { className: 'main', textContent: 'Save', onclick: async () => { if (i !== di) showDoc(i); await keepProject(); go(); } })));
 }
 function tabs() { // the row of open projects
@@ -365,15 +366,15 @@ async function openPicture(f) { try { const id = await addAsset(f), a = assets.g
 const picsOf = (list1) => list1.flatMap((l) => [l.asset, l.mask, ...(l.strokes || []).flatMap((s) => [s.fill, s.clip])]).filter(Boolean);
 let draftTimer; const saved = new Set(); const keepDraft = () => { tabs(); clearTimeout(draftTimer); draftTimer = setTimeout(async () => {
   hold(); const used = new Set(docs.flatMap((d) => picsOf(JSON.parse(d.now).layers))); for (const id of used) if (!saved.has(id)) { const a = assets.get(id); if (!a) continue; a.blob ||= await toBlob(a.img, 'image/png'); if (a.blob) { await store('put', id, a.blob); saved.add(id); } }
-  await store('put', 'draft', JSON.stringify({ di, docs: docs.map(({ name, now: n, safe, lines: ln }) => ({ name, now: n, same: n === safe, lines: ln })) })); for (const k of (await store('getAllKeys')) || []) if (k !== 'draft' && !k.startsWith('own:') && !used.has(k)) { await store('delete', k); saved.delete(k); }
+  await store('put', 'draft', JSON.stringify({ di, docs: docs.filter((d) => !d.fresh || d.past.length || d.now !== d.safe).map(({ name, now: n, safe, lines: ln }) => ({ name, now: n, same: n === safe, lines: ln })) })); for (const k of (await store('getAllKeys')) || []) if (k !== 'draft' && !k.startsWith('own:') && !used.has(k)) { await store('delete', k); saved.delete(k); }
 }, 700); };
 async function start() {
   let d = null; const back = []; try {
     d = JSON.parse((await store('get', 'draft')) || 'null'); if (Array.isArray(d)) d = { di: 0, docs: [{ name: 'New Project', now: JSON.stringify({ W: 1920, H: 1080, layers: d }) }] }; // one-project drafts from before
-    if (d) { for (const k of (await store('getAllKeys')) || []) if (k !== 'draft') { await restore(k, await store('get', k)).catch(() => {}); saved.add(k); } for (const q of d.docs) { const s = JSON.parse(q.now); if (s.layers.every(known) && picsOf(s.layers).every((id) => assets.has(id)) && s.W > 0 && s.H > 0) back.push({ ...q, ...s }); } }
+    if (d) { for (const k of (await store('getAllKeys')) || []) if (k !== 'draft') { await restore(k, await store('get', k)).catch(() => {}); saved.add(k); } for (const q of d.docs) { const s = JSON.parse(q.now); s.layers = s.layers.filter(known); if (s.layers.length && picsOf(s.layers).every((id) => assets.has(id)) && s.W > 0 && s.H > 0) back.push({ ...q, ...s }); } }
   } catch (_) {}
   tool = 'move'; if (back.length) { for (const q of back) { const now1 = JSON.stringify({ W: q.W, H: q.H, layers: q.layers }); docs.push({ name: q.name, layers: q.layers, sel: new Set(), past: [], next: [], now: now1, safe: q.same ? now1 : '', names: ['Open'], W: q.W, H: q.H, zoom: .5, px: 0, py: 0, fitted: true, area: null, lines: q.lines || [] }); } dirty = false; showDoc(Math.max(0, Math.min(docs.length - 1, d.di | 0))); }
-  else { dirty = false; newDoc({ W: 1920, H: 1080, layers: blank(1920, 1080) }); newSheet(); }
-  setTool('move'); panel(); await needFonts();
+  else { dirty = false; newDoc({ fresh: true, W: 1920, H: 1080, layers: blank(1920, 1080) }); }
+  setTool('move'); panel(); recents(); needFonts().then(recents);
 }
 const blank = (w, h, c1 = '#ffffff') => (c1 ? [{ ...fill('solid', { name: 'Background', c: c1 }), id: newId(), x: w / 2, y: h / 2, w, h }] : [{ ...drawing('Layer 1'), id: newId(), x: w / 2, y: h / 2, w, h, W: w, H: h }]);
