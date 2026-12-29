@@ -306,7 +306,7 @@ function compose(c, layers, scale, { cache } = {}) {
     for (const q of live) { const n = canvas(c.width, c.height), z = n.getContext('2d'); z.imageSmoothingQuality = 'high'; z.drawImage(t, 0, 0); put1(z, n, q, clear(q), q.blend); z.setTransform(1, 0, 0, 1, 0, 0); z.globalAlpha = 1; z.globalCompositeOperation = 'destination-in'; z.drawImage(t, 0, 0); t = n; }
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = clear(l); g.globalCompositeOperation = l.blend || 'source-over'; g.drawImage(t, 0, 0);
   }
-  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+  g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
 }
 
 /* ---------- new layers ---------- */
