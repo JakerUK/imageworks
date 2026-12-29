@@ -185,14 +185,13 @@ function resize(d, x, y, e) {
   // the sides being dragged, in page terms. A layer turned at an odd angle has no straight side to snap
   snaps = []; const find = !((o.rot || 0) % 90) && snapper(e), moving = !find ? [] : [[sx, 0, o.w], [0, sy, o.h]].flatMap(([a, b, size], n) => { if (!a && !b) return []; const [p, q] = turn(a, b, o.rot || 0), axis = Math.abs(p) > .5 ? 'x' : 'y', sign = Math.sign(axis === 'x' ? p : q); return [{ n, size, axis, sign, from: (axis === 'x' ? o.x : o.y) - (mid === 1 ? sign * size / 2 : 0) }]; });
   const pull = (m, now) => { const q = find(m.axis, m.from + m.sign * now / mid); if (!q) return null; const to = (q.line - m.from) * m.sign * mid; return to >= 12 && { ...q, to, size: m.size }; };
-  if (sx && sy && !boxy) { // corners keep the proportions unless Shift is held
-    const free = l.type !== 'text' && e.shiftKey;
-    if (free) for (const m of moving) { const q = pull(m, m.n ? t : w); if (q) m.n ? (t = q.to) : (w = q.to); }
-    if (!free) { let k = Math.max(.02, 1 + ((u * sx * o.w + v * sy * o.h) * mid) / (o.w * o.w + o.h * o.h)); const hit = nearest(moving.map((m) => pull(m, m.size * k))); if (hit) k = hit.to / hit.size; w = o.w * k; t = o.h * k;
-      if (l.type === 'text') { l.size = Math.max(8, o.size * k); l.ol = o.ol * k; l.ls = (o.ls || 0) * k; } else if (l.sw) l.sw = Math.max(1, o.sw * k); if (l.rad) l.rad = o.rad * k; }
+  const even = e.shiftKey && typing1 !== l.id;
+  if (even || (sx && sy && !boxy)) { // corners always keep the proportions, and Shift makes the sides keep them too
+    let k = Math.max(.02, 12 / Math.min(o.w, o.h), sx && sy ? 1 + ((u * sx * o.w + v * sy * o.h) * mid) / (o.w * o.w + o.h * o.h) : sx ? w / o.w : t / o.h); const hit = nearest(moving.map((m) => pull(m, m.size * k))); if (hit) k = hit.to / hit.size; w = o.w * k; t = o.h * k;
+      if (l.type === 'text') { l.size = Math.max(8, o.size * k); l.ol = o.ol * k; l.ls = (o.ls || 0) * k; } else if (l.sw) l.sw = Math.max(1, o.sw * k); if (l.rad) l.rad = o.rad * k;
   } else { if (!sx) w = o.w; if (!sy) t = o.h; for (const m of moving) { const q = pull(m, m.n ? t : w); if (q) m.n ? (t = q.to) : (w = q.to); } }
-  l.w = w; l.h = t; if (l.type === 'text') { const a = l.align; l.align = 'center'; if (boxy) { l.wrap = !sx ? o.wrap || o.w : l.warp ? Math.max(60, o.wrap || layout(o).w) + (w - o.w) : Math.max(40, w); if (sy) l.tall = t; } else if (o.wrap) { l.wrap = o.wrap * w / o.w; if (o.tall) l.tall = o.tall * w / o.w; } l.w = 0; fitText(l); l.align = a; }
-  const [mx, my] = e.altKey ? [0, 0] : turn((l.w - o.w) / 2 * sx, (l.h - o.h) / 2 * (l.type === 'text' && !sy ? 1 : sy), o.rot || 0); l.x = o.x + mx; l.y = o.y + my;
+  l.w = w; l.h = t; if (l.type === 'text') { const a = l.align; l.align = 'center'; if (boxy && !even) { l.wrap = !sx ? o.wrap || o.w : l.warp ? Math.max(60, o.wrap || layout(o).w) + (w - o.w) : Math.max(40, w); if (sy) l.tall = t; } else if (o.wrap) { l.wrap = o.wrap * w / o.w; if (o.tall) l.tall = o.tall * w / o.w; } l.w = 0; fitText(l); l.align = a; }
+  const [mx, my] = e.altKey ? [0, 0] : turn((l.w - o.w) / 2 * sx, (l.h - o.h) / 2 * (l.type === 'text' && !sy && !even ? 1 : sy), o.rot || 0); l.x = o.x + mx; l.y = o.y + my;
   if (moving.length) { const box = bounds(l); for (const m of moving) { const q = find(m.axis, box[(m.axis === 'x' ? 0 : 1) + (m.sign > 0 ? 2 : 0)], .6); if (q) snaps.push([m.axis, q.line]); } }
 }
 function drop1(e) {
