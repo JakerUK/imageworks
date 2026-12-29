@@ -1,6 +1,6 @@
 // Background removal. A small model finds the subject here in the browser (it is only fetched the first time
-// it's needed, and shared with Dot studio), then the edge is matched to the photo so hair and corners look clean.
-const CUT = '/studio/cut/';
+// it's needed), then the edge is matched to the photo so hair and corners look clean.
+const CUT = '/cut/';
 let finder;
 const loadFinder = () => (finder ||= new Promise((ok, no) => { const t = document.createElement('script'); t.src = CUT + 'ort.wasm.min.js'; t.onload = ok; t.onerror = no; document.head.append(t); })
   .then(() => { ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = true; ort.env.wasm.wasmPaths = new URL(CUT, location.href).href; return ort.InferenceSession.create(CUT + 'u2netp.onnx'); })
