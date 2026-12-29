@@ -66,8 +66,9 @@ view.addEventListener('wheel', (e) => { e.preventDefault(); const b = view.getBo
 const edge = el('canvas', { className: 'edge' }); let edged = '', edgeOf = null, rim = null, step = 0;
 function ants() {
   if (!area?.img) { edgeOf = null; return; } over.append(edge); const k = zoom * dpr(), w = Math.round(W * k), h = Math.round(H * k); if (w > 5000) return; if (edgeOf === area && edged === w) return; edgeOf = area; edged = w;
-  rim = canvas(w, h); const g = rim.getContext('2d'); for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) g.drawImage(area.img, x, y, w, h); g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 3; i++) g.drawImage(area.img, 0, 0, w, h); edge.width = w; edge.height = h; march();
+  rim = canvas(w, h); const g = rim.getContext('2d'), img = area.soft ? halfway(area.img) : area.img; for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) g.drawImage(img, x, y, w, h); g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 3; i++) g.drawImage(img, 0, 0, w, h); edge.width = w; edge.height = h; march();
 }
+const halfway = (img) => { const c = canvas(img.width, img.height), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(img, 0, 0); const im = g.getImageData(0, 0, c.width, c.height), d = im.data; for (let i = 3; i < d.length; i += 4) d[i] = d[i] < 128 ? 0 : 255; g.putImageData(im, 0, 0); return c; };
 const stripes = (() => { const c = canvas(8, 8), g = c.getContext('2d'); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { g.fillStyle = (x + y) % 8 < 4 ? '#000' : '#fff'; g.fillRect(x, y, 1, 1); } return c; })();
 function march() { if (!edgeOf || !rim) return; const g = edge.getContext('2d'); g.globalCompositeOperation = 'copy'; g.fillStyle = g.createPattern(stripes, 'repeat'); g.setTransform(1, 0, 0, 1, step, 0); g.fillRect(-8, 0, edge.width + 16, edge.height); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'destination-in'; g.drawImage(rim, 0, 0); g.globalCompositeOperation = 'source-over'; step = (step + 1) % 8; }
 setInterval(march, 110);
@@ -206,8 +207,9 @@ view.addEventListener('dblclick', (e) => { if (typing1 || dye || tool !== 'move'
 /* ---------- drawing and erasing ---------- */
 // a copy of the layer's mask to paint on in page coordinates, whatever the layer's turn, flip or crop
 function openMask(l) {
-  const a = l.type === 'image' ? assets.get(l.asset) : { w: l.w, h: l.h }, old = l.mask, had = old && assets.get(old), k = Math.min(1, 2400 / Math.max(a.w, a.h)), m = had ? canvas(had.w, had.h) : canvas(a.w * k, a.h * k), g = m.getContext('2d');
-  if (had) g.drawImage(had.img, 0, 0); else g.fillRect(0, 0, m.width, m.height);
+  const a = l.type === 'image' ? assets.get(l.asset) : { w: l.w, h: l.h }, old = l.mask, had = old && assets.get(old), up = l.type === 'image' ? Math.max(1, l.w / l.src[2], l.h / l.src[3]) : 1; // a small picture stretched large needs a finer mask than its own pixels, or cut edges blur and step
+  const k = Math.min(up, 2400 / Math.max(a.w, a.h)), m = had && had.w >= Math.floor(a.w * k) ? canvas(had.w, had.h) : canvas(a.w * k, a.h * k), g = m.getContext('2d');
+  if (had) g.drawImage(had.img, 0, 0, m.width, m.height); else g.fillRect(0, 0, m.width, m.height);
   const src = l.type === 'image' ? l.src : [0, 0, l.w, l.h], fx = m.width / a.w * src[2] / l.w, fy = m.height / a.h * src[3] / l.h, map = (x, y) => { const [u, v] = inside(l, x, y); return [src[0] * m.width / a.w + u * fx, src[1] * m.height / a.h + v * fy]; };
   const o = map(0, 0), p = map(1, 0), q = map(0, 1); g.setTransform(p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], ...o); return { m, g, old, k: Math.max(fx, fy) };
 }
@@ -217,16 +219,21 @@ const setMask = (l, m) => { const id = 'm' + newId(); assets.set(id, { img: m, w
 const trace = (g, a) => { g.fillStyle = '#000'; if (a.img) return g.drawImage(a.img, 0, 0, W, H); g.beginPath(); a.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.closePath(); g.fill(); };
 const picture = (a) => { const c = canvas(W, H); if (a) trace(c.getContext('2d'), a); return c; };
 const JOIN = { add: 'source-over', cut: 'destination-out', both: 'destination-in' };
-function join(old, made, how) { if (!how || !old) return how === 'cut' || how === 'both' ? old : made; if (!made) return old; const c = picture(old), g = c.getContext('2d'); g.globalCompositeOperation = JOIN[how]; trace(g, made); return { img: c }; }
+function join(old, made, how) { if (!how || !old) return how === 'cut' || how === 'both' ? old : made; if (!made) return old; const c = picture(old), g = c.getContext('2d'); g.globalCompositeOperation = JOIN[how]; trace(g, made); return { img: c, soft: old.soft || made.soft }; }
+function feathered(a, r) { // a selection with softened edges. Its edge pixels carry on past the canvas, so the canvas border stays fully selected
+  if (!a || !r) return a; const src = picture(a), p = Math.ceil(r * 1.5), big = canvas(W + p * 2, H + p * 2), g = big.getContext('2d'), across = [[0, 1, 0, p], [0, W, p, W], [W - 1, 1, W + p, p]], down = [[0, 1, 0, p], [0, H, p, H], [H - 1, 1, H + p, p]];
+  for (const [sx, sw, x, w] of across) for (const [sy, sh, y, h] of down) g.drawImage(src, sx, sy, sw, sh, x, y, w, h);
+  const out = canvas(W, H); out.getContext('2d').drawImage(blurred(big, r / 2), -p, -p); return { img: out, soft: true };
+}
 let selMode = ''; const joining = (e) => (e.shiftKey && e.altKey ? 'both' : e.shiftKey ? 'add' : e.altKey ? 'cut' : selMode);
-function invert() { const c = canvas(W, H), g = c.getContext('2d'); g.fillRect(0, 0, W, H); if (area) { g.globalCompositeOperation = 'destination-out'; trace(g, area); } area = { img: c }; redraw(); }
+function invert() { const c = canvas(W, H), g = c.getContext('2d'); g.fillRect(0, 0, W, H); if (area) { g.globalCompositeOperation = 'destination-out'; trace(g, area); } area = { img: c, soft: area?.soft }; redraw(); }
 function maskArea(keep) { // delete the selection's inside, or keep only the inside
   const l = one(); if (!area || !l) return say('Select a layer first'); if (l.lock) return say('The layer is locked');
   const { m, g } = openMask(l); g.globalCompositeOperation = keep ? 'destination-in' : 'destination-out'; trace(g, area); setMask(l, m); if (keep) area = null; commit(); refresh();
 }
 
 /* ---------- Magic Wand and Magic Eraser ---------- */
-const wand = { tol: 32, near: true, all: false }; let wandAt = null;
+const wand = { tol: 32, near: true, all: false, feather: 0 }; let wandAt = null;
 function similar(x, y, l) { // the pixels close in colour to the one at x, y
   x = Math.floor(x); y = Math.floor(y); if (x < 0 || y < 0 || x >= W || y >= H) return null;
   const page = canvas(W, H); compose(page, l ? [{ ...l, op: 1, blend: '', hide: false, ol: l.type === 'text' ? l.ol : 0, gl: 0, sh: 0, ov: 0 }] : layers, 1);
@@ -241,14 +248,14 @@ function similar(x, y, l) { // the pixels close in colour to the one at x, y
 function wandLayer(x, y) { // the selected layer, or the one under the pointer if that layer has nothing there
   let l = one(); const b = l && l.type !== 'adjust' && inside(l, x, y); if (!b || b[0] < 0 || b[1] < 0 || b[0] > l.w || b[1] > l.h) { l = hit(x, y); if (l) select(l.id); } return l;
 }
-function useWand(x, y, e) { const l = wandLayer(x, y); if (!l && !wand.all) return say('No layer selected'); const how = joining(e), old = area; area = join(old, similar(x, y, wand.all ? null : l), how); wandAt = { x, y, how, old, area }; options(); redraw(); }
-function againWand() { if (!wandAt || !area || wandAt.area !== area) return; const l = one(); if (!l && !wand.all) return; area = wandAt.area = join(wandAt.old, similar(wandAt.x, wandAt.y, wand.all ? null : l), wandAt.how); redraw(); }
+function useWand(x, y, e) { const l = wandLayer(x, y); if (!l && !wand.all) return say('No layer selected'); const how = joining(e), old = area; area = join(old, feathered(similar(x, y, wand.all ? null : l), wand.feather), how); wandAt = { x, y, how, old, area }; options(); redraw(); }
+function againWand() { if (!wandAt || !area || wandAt.area !== area) return; const l = one(); if (!l && !wand.all) return; area = wandAt.area = join(wandAt.old, feathered(similar(wandAt.x, wandAt.y, wand.all ? null : l), wand.feather), wandAt.how); redraw(); }
 function magicErase(x, y) { const l = wandLayer(x, y); if (!l) return say('No layer selected'); if (l.lock) return say('The layer is locked'); const a = region(l, x, y); if (!a) return; const { m, g } = openMask(l); g.globalCompositeOperation = 'destination-out'; trace(g, a); setMask(l, m); commit(); refresh(); }
 
 /* ---------- Paint Bucket ---------- */
-function region(l, x, y) { let a = x === undefined ? { img: picture(area || [[0, 0], [W, 0], [W, H], [0, H]]) } : similar(x, y, wand.all ? null : l); if (a && area && x !== undefined) { const g = a.img.getContext('2d'); g.globalCompositeOperation = 'destination-in'; trace(g, area); g.globalCompositeOperation = 'source-over'; } return a; }
+function region(l, x, y) { let a = x === undefined ? { img: picture(area || [[0, 0], [W, 0], [W, H], [0, H]]) } : similar(x, y, wand.all ? null : l); if (a && area && x !== undefined) { const g = a.img.getContext('2d'); g.globalCompositeOperation = 'destination-in'; trace(g, area); g.globalCompositeOperation = 'source-over'; } if (a && area?.soft) a.soft = true; return a; }
 function pour(l, a, colour) { // colour the region a on layer l
-  const grown = canvas(W, H), gg = grown.getContext('2d'); for (const [x, y] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5], [1, 1], [-1, -1], [1, -1], [-1, 1]]) gg.drawImage(a.img, x, y); // tuck the fill under soft edges, so no seam shows
+  const grown = canvas(W, H), gg = grown.getContext('2d'); for (const [x, y] of a.soft ? [[0, 0]] : [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5], [1, 1], [-1, -1], [1, -1], [-1, 1]]) gg.drawImage(a.img, x, y); // tuck the fill under soft edges, so no seam shows
   const flat = silhouette(grown, colour);
   if (l?.type === 'image') {
     const old = assets.get(l.asset), n = canvas(old.w, old.h), g = n.getContext('2d'), m = l.mask && openMask(l), src = l.src, o = (x, y) => { const [u, v] = inside(l, x, y); return [src[0] + u * src[2] / l.w, src[1] + v * src[3] / l.h]; }, z = o(0, 0), p = o(1, 0), q = o(0, 1);

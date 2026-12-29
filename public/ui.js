@@ -30,17 +30,18 @@ function dragOut(kind, x, y, e) { // draw a shape or arrow by dragging; a click 
     done() { if (!live) { const old = hit(x, y); if (old?.type === 'shape') return select(old.id); layers.push(l); sel = new Set([l.id]); } commit(); },
   };
 }
-const choosing = (e, shape) => { const old = area, how = joining(e); let made = null; if (!how) area = null; return { move: (u, v) => { made = shape(u, v); area = made || (how ? old : null); }, done() { area = join(old, made, how); } }; };
-let bends = null; const closePoly = (ok) => { if (!bends) return; const q = bends; bends = null; area = ok && q.p.length > 2 ? join(q.how ? q.old : null, q.p, q.how) : q.old; redraw(); };
+const choosing = (e, shape, from) => { const old = area, how = joining(e); let made = null, adding = e.shiftKey && !!old; if (!how) area = null; return { move: (u, v, m) => { if (!m.shiftKey) adding = false; else if (from && !adding) { const [x, y] = from, s = Math.max(Math.abs(u - x), Math.abs(v - y)); u = x + Math.sign(u - x || 1) * s; v = y + Math.sign(v - y || 1) * s; } made = shape(u, v); area = made || (how ? old : null); }, done() { area = join(old, made && feathered(made, feather.v), how); } }; };
+const smooth = (p, n = 3) => (n ? smooth(p.map(([x, y], i) => { const [a, b] = p.at(i - 1), [c, d] = p[(i + 1) % p.length]; return [(a + 2 * x + c) / 4, (b + 2 * y + d) / 4]; }), n - 1) : p);
+let bends = null; const closePoly = (ok) => { if (!bends) return; const q = bends; bends = null; area = ok && q.p.length > 2 ? join(q.how ? q.old : null, feathered(q.p, feather.v), q.how) : q.old; redraw(); };
 const sampleAt = (u, v) => { const d = c.getContext('2d').getImageData(Math.floor(u * scale), Math.floor(v * scale), 1, 1).data; return d[3] ? hexOf([...d].slice(0, 3)) : null; };
 function dropper(e, put) { // press or drag over the picture to take a colour; the ring shows new over old
   const ring = $('ring'), go = (x, y, m) => { const v = sampleAt(x, y); if (v) put(v); ring.hidden = false; ring.style.left = m.clientX + 'px'; ring.style.top = m.clientY + 'px'; if (v) ring.style.setProperty('--c', v); }; go(...at(e), e); return { move: go, done() { ring.hidden = true; } };
 }
 const TOOLS = {
   move: { n: 'Move Tool', k: 'V' },
-  marquee: { n: 'Rectangular Marquee Tool', k: 'M', down: (x, y, e) => choosing(e, (u, v) => [[x, y], [u, y], [u, v], [x, v]]) },
-  ellipse: { n: 'Elliptical Marquee Tool', k: 'M', down: (x, y, e) => choosing(e, (u, v) => { let w = (u - x) / 2, h = (v - y) / 2; if (Math.hypot(w, h) * zoom < 2) return null; return Array.from({ length: 72 }, (_, i) => [x + w + Math.cos(i / 72 * TAU) * w, y + h + Math.sin(i / 72 * TAU) * h]); }) },
-  lasso: { n: 'Lasso Tool', k: 'L', down: (x, y, e) => { const p = [[x, y]]; return choosing(e, (u, v) => { p.push([u, v]); return p.length > 3 ? p : null; }); } },
+  marquee: { n: 'Rectangular Marquee Tool', k: 'M', down: (x, y, e) => choosing(e, (u, v) => [[x, y], [u, y], [u, v], [x, v]], [x, y]) },
+  ellipse: { n: 'Elliptical Marquee Tool', k: 'M', down: (x, y, e) => choosing(e, (u, v) => { let w = (u - x) / 2, h = (v - y) / 2; if (Math.hypot(w, h) * zoom < 2) return null; return Array.from({ length: 72 }, (_, i) => [x + w + Math.cos(i / 72 * TAU) * w, y + h + Math.sin(i / 72 * TAU) * h]); }, [x, y]) },
+  lasso: { n: 'Lasso Tool', k: 'L', down: (x, y, e) => { const p = [[x, y]]; return choosing(e, (u, v) => { p.push([u, v]); return p.length > 3 ? smooth(p) : null; }); } },
   poly: { n: 'Polygonal Lasso Tool', k: 'L', down: (x, y, e) => { if (!bends) bends = { p: [], old: area, how: joining(e) }; const p = bends.p, f = p[0]; if (p.length > 2 && (Math.hypot(x - f[0], y - f[1]) * zoom < 9 || Math.hypot(x - p.at(-1)[0], y - p.at(-1)[1]) * zoom < 4)) closePoly(true); else { p.push([x, y]); area = [...p, [x, y]]; marks(); } return null; } },
   wand: { n: 'Magic Wand Tool', k: 'W', down: (x, y, e) => { useWand(x, y, e); return null; } },
   crop: { n: 'Crop Tool', k: 'C', down: (x, y, e) => dragCrop(x, y, e) },
@@ -202,7 +203,7 @@ function options(force) {
   if (tool === 'eraser') return o.append(...tipBits(), rule(), check('Erase to History', () => rubber.back, (v) => (rubber.back = v)));
   if (tool === 'clone') return o.append(...tipBits(), rule(), check('Sample All Layers', () => cloneAll, (v) => { cloneAll = v; }));
   if (PAINT.has(tool)) return o.append(...tipBits());
-  if (tool === 'magic' || tool === 'bucket' || tool === 'wand') { if (tool === 'bucket') o.append(well('Colour', () => ink.fg, (v) => { ink.fg = v; inks(); })); if (tool === 'wand') o.append(...modes(), rule()); const t = small('Tolerance', wand, 'tol', 255, 0, () => {}), q = t.querySelector('input'), set = q.oninput, tick = (n, k) => check(n, () => wand[k], (v) => { wand[k] = v; if (tool === 'wand') againWand(); }); q.oninput = () => { set(); if (tool === 'wand') againWand(); }; o.append(t, tick('Contiguous', 'near'), tick('Sample All Layers', 'all')); if (tool === 'wand') o.append(rule(), tb('Select Subject', subject)); return; }
+  if (tool === 'magic' || tool === 'bucket' || tool === 'wand') { if (tool === 'bucket') o.append(well('Colour', () => ink.fg, (v) => { ink.fg = v; inks(); })); if (tool === 'wand') o.append(...modes(), rule()); const t = small('Tolerance', wand, 'tol', 255, 0, () => {}), q = t.querySelector('input'), set = q.oninput, tick = (n, k) => check(n, () => wand[k], (v) => { wand[k] = v; if (tool === 'wand') againWand(); }); q.oninput = () => { set(); if (tool === 'wand') againWand(); }; o.append(t); if (tool === 'wand') { const f = small('Feather', wand, 'feather', 250, 0, () => {}), i = f.querySelector('input'), put = i.oninput; i.oninput = () => { put(); againWand(); }; o.append(f); } o.append(tick('Contiguous', 'near'), tick('Sample All Layers', 'all')); if (tool === 'wand') o.append(rule(), tb('Select Subject', subject)); return; }
   if (['marquee', 'ellipse', 'lasso', 'poly'].includes(tool)) return o.append(...modes(), rule(), small('Feather', feather, 'v', 250, 0, () => {}), rule(), tb('Select Subject', subject));
   if (tool === 'zoom' || tool === 'hand') return o.append(tb('100%', () => zoomTo(1)), tb('Fit Screen', fit));
   if (tool === 'gradient') return o.append(well('From', () => ink.fg, (v) => { ink.fg = v; inks(); }), well('To', () => ink.bg, (v) => { ink.bg = v; inks(); }));
