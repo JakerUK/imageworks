@@ -121,10 +121,21 @@ function band(x, y, l, e) {
     up() { const moved = box1; box1 = null; if (moved) return refresh(); if (l) select(l.id, e.shiftKey); else if (!e.shiftKey) select([]); } };
 }
 const group1 = () => { const all = chosen().filter((l) => !l.lock && !l.hide && l.type !== 'adjust'); if (one() || !all.length) return null; const b = all.map(bounds); return [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...b.map((q) => q[i]))); };
+// what the dragged things can snap to: canvas edges and middle, ruler guides and the other layers. Ctrl turns it off
+function snapper(e) {
+  if (e.ctrlKey || e.metaKey || !snapping) return null;
+  const others = layers.filter((l) => !sel.has(l.id) && !l.hide && l.type !== 'fill' && l.type !== 'adjust' && l.type !== 'group').map(bounds), goals = {};
+  for (const [axis, i, j, full] of [['x', 0, 2, W], ['y', 1, 3, H]]) goals[axis] = [0, full / 2, full, ...lines.filter((q) => q[0] === axis).map((q) => q[1]), ...others.flatMap((q) => [q[i], (q[i] + q[j]) / 2, q[j]])];
+  return (axis, at, near = 7 / zoom) => { let best = near, line; for (const g of goals[axis]) if (Math.abs(g - at) < best) { best = Math.abs(g - at); line = g; } return line === undefined ? null : { axis, line, off: best }; };
+}
+const nearest = (hits) => hits.filter(Boolean).sort((a, b) => a.off - b.off)[0];
 function scaleLayer(l, o, k) { l.w = o.w * k; l.h = o.h * k; for (const q of ['size', 'sw', 'rad', 'ol', 'ls', 'wrap', 'tall', 'gl', 'shb', 'shd', 'isb', 'isd', 'igb', 'bl', 'mb', 'pix']) if (o[q]) l[q] = o[q] * k; }
 function scaleAll(h) { // resize everything selected together, from the opposite corner
   const g = group1(), all = chosen().filter((l) => !l.lock && l.type !== 'adjust').map((l) => [l, structuredClone(l)]), fx = h.includes('w') ? g[2] : g[0], fy = h.includes('n') ? g[3] : g[1], w = g[2] - g[0], t = g[3] - g[1];
-  return { move(x, y) { const k = Math.max(.03, (Math.abs(x - fx) * w + Math.abs(y - fy) * t) / (w * w + t * t)); for (const [l, o] of all) { scaleLayer(l, o, k); l.x = fx + (o.x - fx) * k; l.y = fy + (o.y - fy) * k; } }, done() { commit(); } };
+  const sides1 = [['x', fx, h.includes('w') ? g[0] : g[2]], ['y', fy, h.includes('n') ? g[1] : g[3]]];
+  return { move(x, y, e) { let k = Math.max(.03, (Math.abs(x - fx) * w + Math.abs(y - fy) * t) / (w * w + t * t)); snaps = []; const find = snapper(e);
+    if (find) { const hit = nearest(sides1.map(([axis, from, edge]) => { const q = find(axis, from + (edge - from) * k); return q && (q.line - from) / (edge - from) >= .03 && { ...q, k: (q.line - from) / (edge - from) }; })); if (hit) { k = hit.k; for (const [axis, from, edge] of sides1) { const q = find(axis, from + (edge - from) * k, .5 / zoom); if (q) snaps.push([axis, q.line]); } } }
+    for (const [l, o] of all) { scaleLayer(l, o, k); l.x = fx + (o.x - fx) * k; l.y = fy + (o.y - fy) * k; } }, done() { commit(); } };
 }
 let space = false, drag = null, typing1 = null; const touches = new Map(); // typing1: the text layer being typed in
 view.addEventListener('pointerdown', (e) => {
@@ -155,14 +166,12 @@ view.addEventListener('pointermove', (e) => {
   if (d.kind === 'move') {
     let dx = x - d.x, dy = y - d.y; if (d.still && Math.hypot(dx, dy) * zoom < 4) return; d.still = false; if (e.shiftKey) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0);
     for (const [l, ox, oy] of d.o) { l.x = ox + dx; l.y = oy + dy; } snaps = [];
-    if (!e.ctrlKey && d.o.length && snapping) {
+    const find = d.o.length && snapper(e); if (find) {
       const bs = d.o.map(([l]) => bounds(l)), b = [Math.min(...bs.map((q) => q[0])), Math.min(...bs.map((q) => q[1])), Math.max(...bs.map((q) => q[2])), Math.max(...bs.map((q) => q[3]))];
-      const others = layers.filter((l) => !sel.has(l.id) && !l.hide && l.type !== 'fill' && l.type !== 'adjust' && l.type !== 'group').map(bounds), near = 7 / zoom;
-      [['x', 0, 2, W], ['y', 1, 3, H]].forEach(([axis, i, j, full]) => {
-        const goals = [0, full / 2, full, ...lines.filter((q) => q[0] === axis).map((q) => q[1]), ...others.flatMap((q) => [q[i], (q[i] + q[j]) / 2, q[j]])]; let best = near, by = 0, line;
-        for (const m of [b[i], (b[i] + b[j]) / 2, b[j]]) for (const g of goals) if (Math.abs(g - m) < best) { best = Math.abs(g - m); by = g - m; line = g; }
-        if (line !== undefined) { for (const [l] of d.o) l[axis] += by; snaps.push([axis, line]); }
-      });
+      for (const [axis, i, j] of [['x', 0, 2], ['y', 1, 3]]) {
+        const hit = nearest([b[i], (b[i] + b[j]) / 2, b[j]].map((m) => { const q = find(axis, m); return q && { ...q, by: q.line - m }; }));
+        if (hit) { for (const [l] of d.o) l[axis] += hit.by; snaps.push([axis, hit.line]); }
+      }
     }
   } else if (d.kind === 'rotate') { let a = Math.atan2(y - d.l.y, x - d.l.x) * 180 / Math.PI + 90; if (a > 180) a -= 360; const s = e.shiftKey ? 15 : 90, n = Math.round(a / s) * s; d.l.rot = Math.round(e.shiftKey || Math.abs(a - n) < 3 ? n : a); }
   else if (d.kind === 'size') resize(d, x, y, e);
@@ -172,13 +181,18 @@ function resize(d, x, y, e) {
   const { l, o, h } = d, [sx, sy] = spots[h].map((v) => v * 2 - 1); let [u, v] = turn(x - d.x, y - d.y, -(o.rot || 0)); const mid = e.altKey ? 2 : 1;
   let w = Math.max(12, o.w + u * sx * mid), t = Math.max(12, o.h + v * sy * mid);
   const boxy = l.type === 'text' && (typing1 === l.id || !(sx && sy)); // boxy: change the text box, not the letters
+  // the sides being dragged, in page terms. A layer turned at an odd angle has no straight side to snap
+  snaps = []; const find = !((o.rot || 0) % 90) && snapper(e), moving = !find ? [] : [[sx, 0, o.w], [0, sy, o.h]].flatMap(([a, b, size], n) => { if (!a && !b) return []; const [p, q] = turn(a, b, o.rot || 0), axis = Math.abs(p) > .5 ? 'x' : 'y', sign = Math.sign(axis === 'x' ? p : q); return [{ n, size, axis, sign, from: (axis === 'x' ? o.x : o.y) - (mid === 1 ? sign * size / 2 : 0) }]; });
+  const pull = (m, now) => { const q = find(m.axis, m.from + m.sign * now / mid); if (!q) return null; const to = (q.line - m.from) * m.sign * mid; return to >= 12 && { ...q, to, size: m.size }; };
   if (sx && sy && !boxy) { // corners keep the proportions unless Shift is held
     const free = l.type !== 'text' && e.shiftKey;
-    if (!free) { const k = Math.max(.02, 1 + ((u * sx * o.w + v * sy * o.h) * mid) / (o.w * o.w + o.h * o.h)); w = o.w * k; t = o.h * k;
+    if (free) for (const m of moving) { const q = pull(m, m.n ? t : w); if (q) m.n ? (t = q.to) : (w = q.to); }
+    if (!free) { let k = Math.max(.02, 1 + ((u * sx * o.w + v * sy * o.h) * mid) / (o.w * o.w + o.h * o.h)); const hit = nearest(moving.map((m) => pull(m, m.size * k))); if (hit) k = hit.to / hit.size; w = o.w * k; t = o.h * k;
       if (l.type === 'text') { l.size = Math.max(8, o.size * k); l.ol = o.ol * k; l.ls = (o.ls || 0) * k; } else if (l.sw) l.sw = Math.max(1, o.sw * k); if (l.rad) l.rad = o.rad * k; }
-  } else { if (!sx) w = o.w; if (!sy) t = o.h; }
+  } else { if (!sx) w = o.w; if (!sy) t = o.h; for (const m of moving) { const q = pull(m, m.n ? t : w); if (q) m.n ? (t = q.to) : (w = q.to); } }
   l.w = w; l.h = t; if (l.type === 'text') { const a = l.align; l.align = 'center'; if (boxy) { l.wrap = !sx ? o.wrap || o.w : l.warp ? Math.max(60, o.wrap || layout(o).w) + (w - o.w) : Math.max(40, w); if (sy) l.tall = t; } else if (o.wrap) { l.wrap = o.wrap * w / o.w; if (o.tall) l.tall = o.tall * w / o.w; } l.w = 0; fitText(l); l.align = a; }
   const [mx, my] = e.altKey ? [0, 0] : turn((l.w - o.w) / 2 * sx, (l.h - o.h) / 2 * (l.type === 'text' && !sy ? 1 : sy), o.rot || 0); l.x = o.x + mx; l.y = o.y + my;
+  if (moving.length) { const box = bounds(l); for (const m of moving) { const q = find(m.axis, box[(m.axis === 'x' ? 0 : 1) + (m.sign > 0 ? 2 : 0)], .6); if (q) snaps.push([m.axis, q.line]); } }
 }
 function drop1(e) {
   touches.delete(e.pointerId); const d = drag; if (!d) return; if (d.kind === 'pinch' && touches.size) return; drag = null; snaps = []; hurry = false; cursors();
