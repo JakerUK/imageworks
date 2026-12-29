@@ -311,7 +311,7 @@ const PANELS = {
     needShelf().then(() => {
       part('Text styles', '', TEXTS.map(([n, o]) => [n, () => { const cv = canvas(240, 110), l = ready(text(n, 0, 0, 200, o)), k = Math.min(200 / l.w, 70 / l.h); l.x = 120 / k; l.y = 55 / k; compose(cv, [fill('solid', { c: '#5b5b61', id: 'x', w: 9999, h: 9999 }), l], k); return cv; }, () => { const l = ready(text(n, 0, 0, 200, { ...o, align: 'center' })); l.x = W / 2; l.y = H / 2; add(l); needFonts(); setTool('text'); editText(); }]));
       part('Arrows', 'sq', shapes('fat', 'curve', 'swoop', 'loop', 'block', 'straight', 'double'));
-      part('Marks', 'sq', shapes('ring', 'strike', 'check', 'cross', 'tick', 'underline', 'marker', 'spark'));
+      part('Marks', 'sq', shapes('ring', 'strike', 'check', 'cross', 'tick', 'up', 'down', 'underline', 'marker', 'spark'));
       part('YouTube', 'sq', shapes('play', 'subscribe', 'bar', 'stamp', 'live', 'verified', 'search', 'record', 'cursor'));
       part('Callouts', 'sq', shapes('bubble', 'burst', 'tag', 'number', 'versus', 'banner', 'bolt', 'star', 'frame', 'divide'));
       part('Emoji', 'em', EMOJI.map((e) => { const n = e.replaceAll('-', ' '), name = e.startsWith('backhand') ? 'Pointing hand' : n[0].toUpperCase() + n.slice(1); return [name, () => el('img', { src: `emoji/${e}.svg`, alt: '', loading: 'lazy', width: 40, height: 40 }), async () => { const id = await load(`emoji/${e}.svg`), a = assets.get(id); add(photo(name, id, { src: [0, 0, a.w, a.h], w: 380, h: 380 })); }]; }));

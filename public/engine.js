@@ -144,6 +144,8 @@ const SHAPES = {
   block: ['Block arrow', (g, l) => { const n = Math.min(.55, .6 * l.h / l.w); poly(g, [[0, .28], [1 - n, .28], [1 - n, 0], [1, .5], [1 - n, 1], [1 - n, .72], [0, .72]], l.w, l.h); g.fill(); }, 420, 260, 'fill'],
   tick: ['Tick', (g, l) => badge(g, l, [[[.29, .52], [.44, .67], [.72, .36]]]), 180, 180, 'fill2', '#16a34a'],
   cross: ['Cross', (g, l) => badge(g, l, [[[.34, .34], [.66, .66]], [[.66, .34], [.34, .66]]]), 180, 180, 'fill2', '#ff3b3b'],
+  up: ['Up arrow', (g, l) => badge(g, l, [[[.5, .73], [.5, .29]], [[.31, .47], [.5, .28], [.69, .47]]]), 180, 180, 'fill2', '#16a34a'],
+  down: ['Down arrow', (g, l) => badge(g, l, [[[.5, .27], [.5, .71]], [[.31, .53], [.5, .72], [.69, .53]]]), 180, 180, 'fill2', '#ff3b3b'],
   ring: ['Circle mark', (g, l) => line(g, l, [[.62, .04], [.25, -.05, 0, .2, 0, .52], [0, .85, .25, 1, .52, 1], [.82, 1, 1, .78, 1, .48], [1, .15, .72, .02, .36, .1]]), 420, 300, 'line', '#ff3b3b'],
   underline: ['Underline', (g, l) => { line(g, l, [[0, .35], [.3, .1, .7, .05, 1, .2]]); line(g, l, [[.12, .9], [.4, .6, .7, .55, .92, .65]]); }, 480, 60, 'line', '#ff3b3b'],
   fat: ['Big curved arrow', (g, l) => { g.beginPath(); g.moveTo(0, l.h * .1); g.bezierCurveTo(l.w * .45, -l.h * .05, l.w * .84, l.h * .12, l.w * .87, l.h * .56); g.lineTo(l.w, l.h * .54); g.lineTo(l.w * .76, l.h); g.lineTo(l.w * .46, l.h * .62); g.lineTo(l.w * .62, l.h * .6); g.bezierCurveTo(l.w * .58, l.h * .3, l.w * .35, l.h * .14, 0, l.h * .1); g.closePath(); g.fill(); }, 400, 360, 'fill', '#ff2d2d'],
