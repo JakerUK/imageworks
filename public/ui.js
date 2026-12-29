@@ -165,7 +165,8 @@ function fontMenu(from, l) { // every name in its own letters; pointing at one t
 
 /* ---------- options bar ---------- */
 const thumb = (l, w, h) => { const cv = canvas(w * 2, h * 2), g = cv.getContext('2d'), k = Math.min(cv.width * .8 / l.w, cv.height * .8 / l.h), s = sprite({ ...l, id: 'x' }, k); g.drawImage(s.c, (cv.width - s.c.width) / 2, (cv.height - s.c.height) / 2); return cv; };
-const small = (n, o, k, max, min = 1, done = commit) => { const i = el('input', { type: 'number', value: Math.round(o[k] ?? 0), min, max }); i.setAttribute('aria-label', n); i.oninput = () => { if (i.value !== '') { o[k] = Math.max(min, Math.min(max, +i.value)); redraw(); } }; i.onchange = done; return el('label', { className: 'num' }, n, el('span', { className: 'joined' }, i, slideBtn(i))); };
+const neat = (v) => (Math.abs(v * 100 - Math.round(v * 100)) < 1e-6 ? Math.round(v * 100) / 100 : Math.round(v)); // show a typed 33.33, round off the rest
+const small = (n, o, k, max, min = 1, done = commit) => { const i = el('input', { type: 'number', value: neat(o[k] ?? 0), min, max, step: 'any' }); i.setAttribute('aria-label', n); i.oninput = () => { if (i.value !== '') { o[k] = Math.max(min, Math.min(max, +i.value)); redraw(); } }; i.onchange = done; return el('label', { className: 'num' }, n, el('span', { className: 'joined' }, i, slideBtn(i))); };
 function slideBtn(i) { // the little arrow that opens a slider
   const b = el('button', { type: 'button', className: 'slide', title: i.getAttribute('aria-label') + ' slider', textContent: '▾', onclick: (e) => { e.preventDefault(); if (i.disabled) return; const box = popup(b, []); if (!box) return; box.classList.add('slider'); const r = el('input', { type: 'range', min: i.min, max: i.max, value: i.value }); r.setAttribute('aria-label', b.title); r.oninput = () => { i.value = r.value; i.dispatchEvent(new Event('input')); }; r.onchange = () => i.dispatchEvent(new Event('change')); box.append(r); place1(box, b); menu.gone = () => { if (typing1) words.focus({ preventScroll: true }); }; } }); b.setAttribute('aria-label', b.title); return b;
 }
@@ -275,7 +276,7 @@ const TABS = { props: 'Properties', adjust: 'Adjustments', library: 'Library', h
 for (const [k, n] of Object.entries(TABS)) { const b = tb(n, () => { dock = k; panel(); }); b.dataset.d = k; b.setAttribute('role', 'tab'); $('tabs').append(b); }
 const props = () => { if (dock === 'props' || dock === 'adjust') panel(); };
 const group = (n, ...kids) => el('section', {}, el('h3', { textContent: n }), ...kids);
-const cell = (n, get, set) => { const i = el('input', { type: 'number', value: Math.round(get()) }), r = el('label', { className: 'cell' }, n, i); i.setAttribute('aria-label', n); if (n === 'W' || n === 'H') i.min = 4; i.oninput = () => { if (i.value !== '' && isFinite(i.value)) { set(+i.value); redraw(); } }; i.onchange = () => { commit(); sync(); }; r.dataset.k = 'cell' + n; r.sync = () => (i.value = Math.round(get())); return r; };
+const cell = (n, get, set) => { const i = el('input', { type: 'number', value: neat(get()), step: 'any' }), r = el('label', { className: 'cell' }, n, i); i.setAttribute('aria-label', n); if (n === 'W' || n === 'H') i.min = 4; i.oninput = () => { if (i.value !== '' && isFinite(i.value)) { set(+i.value); redraw(); } }; i.onchange = () => { commit(); sync(); }; r.dataset.k = 'cell' + n; r.sync = () => (i.value = neat(get())); return r; };
 function panel(force) {
   const p = $('panel'), l = one(), key = dock + (l?.id || ''); if (p.contains(document.activeElement) && !force && typing1 && p.dataset.for === key) return; const top = p.dataset.for === key ? p.scrollTop : 0; p.dataset.for = key;
   document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', b.dataset.d === dock)); p.replaceChildren(...PANELS[dock](l)); p.scrollTop = top;
@@ -424,9 +425,24 @@ let nudge; addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => { if (e.key === ' ') { space = false; cursors(); } });
 lightTool();
 /* ---------- numbers: drag sideways on the number or its name, or click and type ---------- */
+// a number box also takes a sum (100/3, 100*0.5). While it has focus it is a text box, marked data-sum, so those signs can be typed
+const NUM = 'input[type=number],input[data-sum]', PLAIN_NUMBER = /^\s*(-?(\d+(\.\d*)?|\.\d+))?\s*$/;
+function sum(text) { // + - * / and brackets. Returns undefined for anything else
+  const t = String(text).match(/\d+\.?\d*|\.\d+|\S/g) || []; let n = 0;
+  const value = () => { const q = t[n++]; if (q === '-') return -value(); if (q === '+') return value(); if (q === '(') { const v = add(); return t[n++] === ')' ? v : NaN; } return /\d/.test(q) ? +q : NaN; };
+  const times = () => { let v = value(); while (t[n] === '*' || t[n] === '/') v = t[n++] === '*' ? v * value() : v / value(); return v; };
+  const add = () => { let v = times(); while (t[n] === '+' || t[n] === '-') v = t[n++] === '+' ? v + times() : v - times(); return v; };
+  const v = add(); return n === t.length && Number.isFinite(v) ? Math.round(v * 100) / 100 : undefined;
+}
+function workOut(i) { if (PLAIN_NUMBER.test(i.value)) return; i.value = sum(i.value) ?? i.dataset.sum; i.dispatchEvent(new Event('input')); }
+addEventListener('focusin', (e) => { const i = e.target; if (i.matches('input[type=number]')) { i.dataset.sum = i.value; i.type = 'text'; i.inputMode = 'decimal'; } });
+addEventListener('focusout', (e) => { const i = e.target; if (i.matches('input[data-sum]')) { workOut(i); i.type = 'number'; delete i.dataset.sum; } });
+// a half typed sum is held back until Enter or leaving the box
+addEventListener('input', (e) => { if (e.target.matches('input[data-sum]') && !PLAIN_NUMBER.test(e.target.value)) e.stopPropagation(); }, true);
+addEventListener('change', (e) => { if (e.target.matches('input[data-sum]')) workOut(e.target); }, true);
 let pull = null;
 addEventListener('pointerdown', (e) => {
-  if (e.button || !e.target.closest) return; const own = e.target.matches('input[type=number]'), box = !own && !e.target.closest('input,button,select,textarea,canvas') && e.target.closest('.num,.cell,.f,#mix label'), i = own ? e.target : box && box.querySelector('input[type=number]');
+  if (e.button || !e.target.closest) return; const own = e.target.matches(NUM), box = !own && !e.target.closest('input,button,select,textarea,canvas') && e.target.closest('.num,.cell,.f,#mix label'), i = own ? e.target : box && box.querySelector(NUM);
   if (!i || i.disabled || (own && document.activeElement === i)) return; const lo = i.min === '' ? -Infinity : +i.min, hi = i.max === '' ? Infinity : +i.max, span = hi - lo; pull = { i, x: e.clientX, v: +i.value || 0, lo, hi, k: Number.isFinite(span) ? Math.max(.25, Math.min(2, span / 300)) : 1, go: false };
 }, true);
 addEventListener('mousedown', (e) => { if (pull) e.preventDefault(); }, true);
@@ -436,7 +452,7 @@ addEventListener('pointermove', (e) => {
 }, true);
 const letGo = (e) => { const q = pull; if (!q) return; pull = null; document.body.classList.remove('pulling'); if (q.go) { q.i.dispatchEvent(new Event('change')); addEventListener('click', (c1) => { c1.preventDefault(); c1.stopPropagation(); }, { capture: true, once: true }); setTimeout(() => dispatchEvent(new Event('click')), 0); } else if (e.type === 'pointerup') { q.i.focus({ preventScroll: true }); q.i.select(); } };
 addEventListener('pointerup', letGo, true); addEventListener('pointercancel', letGo, true);
-addEventListener('keydown', (e) => { // Enter keeps the number, Shift and the arrows step by ten
-  const i = e.target; if (!i.matches?.('input[type=number]')) return; if (e.key === 'Enter' && !dye) { e.preventDefault(); i.blur(); (typing1 ? words : view).focus({ preventScroll: true }); options(); } if (e.shiftKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) { e.preventDefault(); i.value = Math.max(i.min === '' ? -Infinity : +i.min, Math.min(i.max === '' ? Infinity : +i.max, +i.value + (e.key === 'ArrowUp' ? 10 : -10))); i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); }
+addEventListener('keydown', (e) => { // Enter keeps the number, the arrows step it, by ten with Shift
+  const i = e.target; if (!i.matches?.(NUM)) return; if (e.key === 'Enter' && !dye) { e.preventDefault(); i.blur(); (typing1 ? words : view).focus({ preventScroll: true }); options(); } if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); const by = (e.shiftKey ? 10 : +i.step || 1) * (e.key === 'ArrowUp' ? 1 : -1); i.value = Math.round(Math.max(i.min === '' ? -Infinity : +i.min, Math.min(i.max === '' ? Infinity : +i.max, (sum(i.value) ?? 0) + by)) * 100) / 100; i.dispatchEvent(new Event('input')); i.dispatchEvent(new Event('change')); }
 });
 const begun = start();
