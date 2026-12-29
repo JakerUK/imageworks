@@ -15,7 +15,7 @@ function describe(a, b) { // what changed, for the History panel
   a = JSON.parse(a || '[]'); b = JSON.parse(b); const word = (l) => ({ text: 'Type', image: 'Place', shape: 'Shape', fill: 'Fill', draw: 'Brush', adjust: 'Adjustment' })[l.type];
   if (b.length > a.length) return b.length - a.length > 1 ? 'New Layers' : `${word(b.find((l) => !a.some((q) => q.id === l.id)))} Layer`; if (b.length < a.length) return 'Delete Layer';
   for (const l of b) { const o = a.find((q) => q.id === l.id); if (!o) return 'Open'; const k = [...new Set([...Object.keys(l), ...Object.keys(o)])].filter((q) => JSON.stringify(l[q]) !== JSON.stringify(o[q])); if (!k.length) continue; const has = (...q) => q.some((x) => k.includes(x));
-    if (has('strokes')) return l.strokes.at(-1)?.fill ? 'Paint Bucket' : 'Brush Tool'; if (has('asset')) return 'Paint Bucket'; if (has('mask')) return 'Layer Mask'; if (has('src')) return 'Crop'; if (has('text')) return 'Edit Type'; if (has('warp', 'bend')) return 'Warp Text'; if (has('runs', 'b', 'i', 'u', 'wrap', 'caps')) return 'Character'; if (has('w', 'h', 'size') && l.type !== 'text') return 'Free Transform'; if (has('font', 'size', 'ls', 'lh', 'align')) return 'Character'; if (has('rot')) return 'Rotate'; if (has('x', 'y')) return 'Move'; if (has('op', 'blend')) return 'Blending Change'; if (has('hide')) return 'Layer Visibility'; if (has('lock')) return 'Lock Layer'; if (has('name')) return 'Rename Layer'; if (has('br', 'co', 'hu', 'sa', 'te', 'cl', 'bl', 'inv')) return 'Adjustment'; if (has('ol', 'olc', 'sh', 'shb', 'shd', 'sha', 'shc', 'gl', 'gls', 'glc', 'ov', 'ovc', 'grad', 'fade')) return 'Layer Style'; return 'Properties'; }
+    if (has('strokes')) return l.strokes.at(-1)?.fill ? 'Paint Bucket' : 'Brush Tool'; if (has('asset')) return 'Paint Bucket'; if (has('mask')) return 'Layer Mask'; if (has('src')) return 'Crop'; if (has('text')) return 'Edit Type'; if (has('warp', 'bend')) return 'Warp Text'; if (has('runs', 'b', 'i', 'u', 'wrap', 'tall', 'caps')) return 'Character'; if (has('w', 'h', 'size') && l.type !== 'text') return 'Free Transform'; if (has('font', 'size', 'ls', 'lh', 'align')) return 'Character'; if (has('rot')) return 'Rotate'; if (has('x', 'y')) return 'Move'; if (has('op', 'blend')) return 'Blending Change'; if (has('hide')) return 'Layer Visibility'; if (has('lock')) return 'Lock Layer'; if (has('name')) return 'Rename Layer'; if (has('br', 'co', 'hu', 'sa', 'te', 'cl', 'bl', 'inv')) return 'Adjustment'; if (has('ol', 'olc', 'sh', 'shb', 'shd', 'sha', 'shc', 'gl', 'gls', 'glc', 'ov', 'ovc', 'grad', 'fade')) return 'Layer Style'; return 'Properties'; }
   return 'Layer Order';
 }
 function commit() {
@@ -75,10 +75,10 @@ function marks() { // outline and handles, kept as page elements so they stay sh
   for (const l of chosen()) {
     if (l.type === 'adjust' || l.hide) continue; const b = el('div', { className: 'box' + (l.lock || bare || sel.size > 1 ? ' dim' : '') });
     b.style.cssText = `left:${(l.x - l.w / 2) * zoom}px;top:${(l.y - l.h / 2) * zoom}px;width:${l.w * zoom}px;height:${l.h * zoom}px;transform:rotate(${l.rot || 0}deg)`;
-    if (sel.size === 1 && !l.lock && !bare && typing1 !== l.id) {
+    if (sel.size === 1 && !l.lock && !bare && (typing1 !== l.id || l.wrap)) {
       const cur = ['ns', 'nesw', 'ew', 'nwse'];
-      for (const k of sides[l.type] || sides.image) { const h = el('div', { className: 'h ' + k }); h.dataset.h = k; h.style.left = spots[k][0] * 100 + '%'; h.style.top = spots[k][1] * 100 + '%'; const a = { n: 0, ne: 45, e: 90, se: 135, s: 180, sw: 225, w: 270, nw: 315 }[k] + (l.rot || 0); h.style.cursor = cur[((Math.round(a / 45) % 4) + 4) % 4] + '-resize'; b.append(h); }
-      const r = el('div', { className: 'h r', title: 'Rotate' }); r.dataset.h = 'r'; r.style.cssText = 'left:50%;top:-26px'; b.append(r);
+      for (const k of (l.type === 'text' && !l.wrap && sides.text) || sides.image) { const h = el('div', { className: 'h ' + k }); h.dataset.h = k; h.style.left = spots[k][0] * 100 + '%'; h.style.top = spots[k][1] * 100 + '%'; const a = { n: 0, ne: 45, e: 90, se: 135, s: 180, sw: 225, w: 270, nw: 315 }[k] + (l.rot || 0); h.style.cursor = cur[((Math.round(a / 45) % 4) + 4) % 4] + '-resize'; b.append(h); }
+      if (!typing1) { const r = el('div', { className: 'h r', title: 'Rotate' }); r.dataset.h = 'r'; r.style.cssText = 'left:50%;top:-26px'; b.append(r); }
     }
     if (typing1 === l.id) { const [i, j] = range(), p = (q) => q.map(([x, y]) => `${x * zoom},${y * zoom}`).join(' '); b.insertAdjacentHTML('beforeend', `<svg class="type">${i < j ? highlight(l, i, j).map((q) => `<polygon points="${p(q)}"/>`).join('') : (() => { const { a, b: e } = caretAt(l, i); return `<polyline points="${p([a, e])}"/>`; })()}</svg>`); }
     over.append(b);
@@ -116,7 +116,7 @@ function band(x, y, l, e) {
     up() { const moved = box1; box1 = null; if (moved) return refresh(); if (l) select(l.id, e.shiftKey); else if (!e.shiftKey) select([]); } };
 }
 const group1 = () => { const all = chosen().filter((l) => !l.lock && !l.hide && l.type !== 'adjust'); if (sel.size < 2 || !all.length) return null; const b = all.map(bounds); return [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...b.map((q) => q[i]))); };
-function scaleLayer(l, o, k) { l.w = o.w * k; l.h = o.h * k; for (const q of ['size', 'sw', 'rad', 'ol', 'ls', 'wrap', 'gl', 'shb', 'shd']) if (o[q]) l[q] = o[q] * k; }
+function scaleLayer(l, o, k) { l.w = o.w * k; l.h = o.h * k; for (const q of ['size', 'sw', 'rad', 'ol', 'ls', 'wrap', 'tall', 'gl', 'shb', 'shd']) if (o[q]) l[q] = o[q] * k; }
 function scaleAll(h) { // resize everything selected together, from the opposite corner
   const g = group1(), all = chosen().filter((l) => !l.lock && l.type !== 'adjust').map((l) => [l, structuredClone(l)]), fx = h.includes('w') ? g[2] : g[0], fy = h.includes('n') ? g[3] : g[1], w = g[2] - g[0], t = g[3] - g[1];
   return { move(x, y) { const k = Math.max(.03, (Math.abs(x - fx) * w + Math.abs(y - fy) * t) / (w * w + t * t)); for (const [l, o] of all) { scaleLayer(l, o, k); l.x = fx + (o.x - fx) * k; l.y = fy + (o.y - fy) * k; } }, done() { commit(); } };
@@ -124,7 +124,7 @@ function scaleAll(h) { // resize everything selected together, from the opposite
 let space = false, drag = null, typing1 = null; const touches = new Map(); // typing1: the text layer being typed in
 view.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#bar,#empty button')) return;
-  touches.set(e.pointerId, e); view.setPointerCapture(e.pointerId); if (typing1 && !space && e.button === 0 && touches.size === 1) { drag = typeDown(...at(e), e); return; } if (document.activeElement !== document.body && document.activeElement !== view) document.activeElement.blur(); view.focus({ preventScroll: true });
+  touches.set(e.pointerId, e); view.setPointerCapture(e.pointerId); if (dye && !space && e.button === 0 && touches.size === 1) { drag = dropper(e, (v) => dye.put(v)); return; } if (typing1 && !space && e.button === 0 && touches.size === 1) { const h = e.target.dataset.h, l = one(), [x, y] = at(e); drag = h ? { kind: 'size', h, l, o: structuredClone(l), x, y } : typeDown(x, y, e); return; } if (document.activeElement !== document.body && document.activeElement !== view) document.activeElement.blur(); view.focus({ preventScroll: true });
   if (touches.size === 2) { if (drag?.undo) drag.undo(); const [a, b] = [...touches.values()]; drag = { kind: 'pinch', d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: zoom }; return; }
   const [x, y] = at(e); if (e.button === 2 && (tool === 'brush' || tool === 'eraser')) return brushBox(e.clientX, e.clientY);
   if (space || tool === 'hand' || e.button === 1 || e.button === 2) { drag = { kind: 'pan', x: e.clientX - px, y: e.clientY - py }; view.style.cursor = 'grabbing'; return; }
@@ -140,7 +140,7 @@ view.addEventListener('pointerdown', (e) => {
 view.addEventListener('contextmenu', (e) => e.preventDefault());
 view.addEventListener('pointermove', (e) => {
   if (touches.has(e.pointerId)) touches.set(e.pointerId, e); const [x, y] = at(e); if (tool === 'brush' || tool === 'eraser') { tip = [x, y]; if (!drag) marks(); }
-  if (!drag) return; const d = drag;
+  if (!drag) { if (bends) { area = [...bends.p, [x, y]]; marks(); } else if (typing1 && !dye) { const l = find(typing1), [u, v] = inside(l, x, y), m = 14 / zoom; view.style.cursor = u > -m && v > -m && u < l.w + m && v < l.h + m ? 'text' : 'default'; } return; } const d = drag;
   if (d.kind === 'pinch') { if (touches.size < 2) return; const [a, b] = [...touches.values()], r = view.getBoundingClientRect(); zoomTo(d.z * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / d.d, (a.clientX + b.clientX) / 2 - r.left, (a.clientY + b.clientY) / 2 - r.top); return; }
   if (d.kind === 'pan') { px = e.clientX - d.x; py = e.clientY - d.y; fitted = false; put(); return; }
   if (d.move) { d.move(x, y, e); hurry = true; redraw(); return; }
@@ -164,8 +164,8 @@ view.addEventListener('pointermove', (e) => {
 function resize(d, x, y, e) {
   const { l, o, h } = d, [sx, sy] = spots[h].map((v) => v * 2 - 1); let [u, v] = turn(x - d.x, y - d.y, -(o.rot || 0)); const mid = e.altKey ? 2 : 1;
   let w = Math.max(12, o.w + u * sx * mid), t = Math.max(12, o.h + v * sy * mid);
-  const photo = l.type === 'image' && assets.get(l.asset), cropping = photo && (tool === 'crop' || !(sx && sy));
-  if (sx && sy && !cropping) { // corners keep the proportions, except shapes with Shift
+  const photo = l.type === 'image' && assets.get(l.asset), cropping = photo && (tool === 'crop' || !(sx && sy)), boxy = l.type === 'text' && (typing1 === l.id || !(sx && sy)); // boxy: change the text box, not the letters
+  if (sx && sy && !cropping && !boxy) { // corners keep the proportions, except shapes with Shift
     const free = l.type !== 'text' && l.type !== 'image' ? e.shiftKey : false;
     if (!free) { const k = Math.max(.02, 1 + ((u * sx * o.w + v * sy * o.h) * mid) / (o.w * o.w + o.h * o.h)); w = o.w * k; t = o.h * k;
       if (l.type === 'text') { l.size = Math.max(8, o.size * k); l.ol = o.ol * k; l.ls = (o.ls || 0) * k; } else if (l.sw) l.sw = Math.max(1, o.sw * k); if (l.rad) l.rad = o.rad * k; }
@@ -175,17 +175,17 @@ function resize(d, x, y, e) {
     if (sy) { const low = sy * (o.fy ? -1 : 1) > 0; t = Math.min(low ? (a.h - oy) / q : (oy + oh) / q, Math.max(12, o.h + v * sy)); Y = low ? oy : oy + oh - t * q; HH = t * q; }
     l.src = [X, Y, WW, HH];
   } else { if (!sx) w = o.w; if (!sy) t = o.h; }
-  l.w = w; l.h = t; if (l.type === 'text') { const a = l.align; l.align = 'center'; if (!sy) l.wrap = l.warp ? Math.max(60, o.wrap || layout(o).w) + (w - o.w) : w; else if (o.wrap) l.wrap = o.wrap * w / o.w; l.w = 0; fitText(l); l.align = a; }
+  l.w = w; l.h = t; if (l.type === 'text') { const a = l.align; l.align = 'center'; if (boxy) { l.wrap = !sx ? o.wrap || o.w : l.warp ? Math.max(60, o.wrap || layout(o).w) + (w - o.w) : Math.max(40, w); if (sy) l.tall = t; } else if (o.wrap) { l.wrap = o.wrap * w / o.w; if (o.tall) l.tall = o.tall * w / o.w; } l.w = 0; fitText(l); l.align = a; }
   const [mx, my] = e.altKey && !cropping ? [0, 0] : turn((l.w - o.w) / 2 * sx, (l.h - o.h) / 2 * (l.type === 'text' && !sy ? 1 : sy), o.rot || 0); l.x = o.x + mx; l.y = o.y + my;
 }
 function drop1(e) {
-  touches.delete(e.pointerId); const d = drag; if (!d) return; if (d.kind === 'pinch' && touches.size) return; drag = null; snaps = []; hurry = false; view.style.cursor = '';
+  touches.delete(e.pointerId); const d = drag; if (!d) return; if (d.kind === 'pinch' && touches.size) return; drag = null; snaps = []; hurry = false; cursors();
   if (d.kind === 'stroke') return d.done(); if (d.up || d.kind === 'type') { d.up?.(); return redraw(); } if (d.done) { d.done(); return refresh(); }
   if (d.kind !== 'pan' && d.kind !== 'pinch') { commit(); sync(); } redraw();
 }
 view.addEventListener('pointerup', drop1); view.addEventListener('pointercancel', drop1); view.addEventListener('pointerleave', () => { tip = null; redraw(); });
 view.addEventListener('mousedown', (e) => { if (typing1 && !e.target.closest('#bar')) e.preventDefault(); });
-view.addEventListener('dblclick', (e) => { if (typing1) return; const l = hit(...at(e)); if (l?.type === 'text') { select(l.id); editText(); } else if (l) styles(l); });
+view.addEventListener('dblclick', (e) => { if (typing1 || dye || tool !== 'move') return; const l = hit(...at(e)); if (l?.type === 'text') { select(l.id); editText(); } else if (l) styles(l); });
 
 /* ---------- drawing and erasing ---------- */
 // a copy of the layer's mask to paint on in page coordinates, whatever the layer's turn, flip or crop

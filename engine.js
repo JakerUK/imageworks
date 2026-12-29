@@ -59,7 +59,7 @@ const WARPS = { arc: 'Arc', arch: 'Arch', bulge: 'Bulge', flag: 'Flag', rise: 'R
 const laid = new WeakMap();
 // where everything in a text layer goes: lines, their pieces, and how the warp bends each column
 function layout(l) {
-  const key = JSON.stringify([l.text, l.runs, l.font, l.size, l.lh, l.ls, l.caps, l.align, l.wrap, l.box, l.warp, l.bend, l.i, fontTick]), had = laid.get(l); if (had?.key === key) return had;
+  const key = JSON.stringify([l.text, l.runs, l.font, l.size, l.lh, l.ls, l.caps, l.align, l.wrap, l.tall, l.box, l.warp, l.bend, l.i, fontTick]), had = laid.get(l); if (had?.key === key) return had;
   const st = chars(l), pad = l.box ? l.size * .22 : 0, room = l.wrap ? Math.max(l.size * .5, l.wrap - pad * 2) : Infinity, list = [];
   const pieces = (a, b) => { const segs = []; let x = 0; while (a < b) { let e = a + 1; while (e < b && st[e] === st[a]) e++; const t = l.text.slice(a, e), w = wide(l, st[a], t); segs.push({ t: cased(l, t), st: st[a], x, w, at: a, n: e - a }); x += w; a = e; } return { segs, w: x }; };
   let at = 0;
@@ -73,7 +73,7 @@ function layout(l) {
   }
   const w = l.wrap || Math.max(20, ...list.map((x) => x.w)) + pad * 2; let y = l.box ? l.size * .12 : 0;
   for (const n of list) { n.y = y; n.h = n.size * l.lh; y += n.h; n.x = l.align === 'left' ? pad : l.align === 'right' ? w - pad - n.w : (w - n.w) / 2; ruler.font = `${(FONTS[l.font] || [0, 400])[1]} ${n.size}px "${(FONTS[l.font] || [l.font.replace(/^(sys|own):/, '')])[0]}", Impact, sans-serif`; n.cap = ruler.measureText('H').actualBoundingBoxAscent; n.base = n.y + (n.h + n.cap) / 2; }
-  const h = y + (l.box ? l.size * .12 : 0), bend = (l.warp && l.bend || 0) / 100, out = { key, list, w, h, ox: 0, oy: 0, W: w, H: h, col: null };
+  const h = Math.max(y + (l.box ? l.size * .12 : 0), l.wrap && !l.warp ? l.tall || 0 : 0), bend = (l.warp && l.bend || 0) / 100, out = { key, list, w, h, ox: 0, oy: 0, W: w, H: h, col: null };
   if (bend) { // each column of the flat text gets a middle point, a turn and a stretch
     const m = h / 2, R = w / 2 / (bend * 1.5), COL = { arc: (t) => ({ x: R * Math.sin(t * bend * 1.5), y: m + R * (1 - Math.cos(t * bend * 1.5)), a: t * bend * 1.5, s: 1 }), arch: (t) => ({ x: t * w / 2, y: m + bend * w * .22 * t * t, a: 0, s: 1 }), bulge: (t) => ({ x: t * w / 2, y: m, a: 0, s: bend > 0 ? 1 + bend * (1 - t * t) : 1 / (1 - bend * (1 - t * t)) }), flag: (t) => ({ x: t * w / 2, y: m - bend * w * .12 * Math.sin(t * Math.PI), a: 0, s: 1 }), rise: (t) => ({ x: t * w / 2, y: m - bend * w * .18 * Math.sin(t * Math.PI / 2), a: 0, s: 1 }) }[l.warp] || ((t) => ({ x: t * w / 2, y: m, a: 0, s: 1 }));
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i <= 40; i++) { const q = COL(i / 20 - 1); for (const e of [-m, m]) { const X = q.x - Math.sin(q.a) * e * q.s, Y = q.y + Math.cos(q.a) * e * q.s; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); } }
@@ -82,7 +82,7 @@ function layout(l) {
   laid.set(l, out); return out;
 }
 function fitText(l) {
-  const { W: w, H: h } = layout(l), dx = l.w ? (l.align === 'left' ? 1 : l.align === 'right' ? -1 : 0) * (w - l.w) / 2 : 0, dy = l.h && l.pin ? (h - l.h) / 2 : 0, a = (l.rot || 0) * Math.PI / 180;
+  const { W: w, H: h } = layout(l), dx = l.w ? (l.align === 'left' ? 1 : l.align === 'right' ? -1 : 0) * (w - l.w) / 2 : 0, dy = l.h && (l.pin || l.wrap) ? (h - l.h) / 2 : 0, a = (l.rot || 0) * Math.PI / 180;
   l.x += dx * Math.cos(a) - dy * Math.sin(a); l.y += dx * Math.sin(a) + dy * Math.cos(a); l.w = w; l.h = h;
 }
 const bent = (o, x, y) => { if (!o.col) return [x, y]; const q = o.col(x), e = (y - o.h / 2) * q.s; return [q.x - Math.sin(q.a) * e, q.y + Math.cos(q.a) * e]; };
