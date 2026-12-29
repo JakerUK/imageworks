@@ -46,42 +46,65 @@ function silhouette(src, colour) {
 }
 
 /* ---------- text ---------- */
-const ruler = canvas(1, 1).getContext('2d');
-const fontOf = (l, size) => { const [n, w] = FONTS[l.font] || [l.font, 400]; return `${w} ${size}px "${n}", Impact, sans-serif`; };
+const ruler = canvas(1, 1).getContext('2d'); let fontTick = 0; // fontTick goes up when a font arrives, so text is measured again
+// `runs` holds [length, style] pairs; a style can set c colour, font, z size against the layer's, b bold, i italic, u underline
+const PLAIN = {};
+function chars(l) { const out = []; for (const [n, st] of l.runs || []) for (let i = 0; i < n && out.length < l.text.length; i++) out.push(st); while (out.length < l.text.length) out.push(PLAIN); return out; }
+function keepRuns(l, list) { const runs = []; let last; for (const st of list) { const k = JSON.stringify(st); if (k === last) runs[runs.length - 1][0]++; else { runs.push([1, st]); last = k; } } if (runs.some(([, st]) => Object.keys(st).length)) l.runs = runs; else delete l.runs; }
+const fontOf = (l, st = PLAIN) => { const key = st.font || l.font, [n, w] = FONTS[key] || [key.replace(/^(sys|own):/, ''), 400]; return `${st.i ?? l.i ? 'italic ' : ''}${w} ${l.size * (st.z || 1)}px "${n}", Impact, sans-serif`; };
 const cased = (l, s) => (l.caps ? s.toUpperCase() : s);
-// *stars* around words switch to the second colour; the stars themselves take no room
-function lines(l) {
-  ruler.font = fontOf(l, l.size); if ('letterSpacing' in ruler) ruler.letterSpacing = (l.ls || 0) + 'px';
-  let at = 0, hi = false;
-  return l.text.split('\n').map((raw) => {
-    const segs = []; let x = 0, from = 0;
-    const push = (to) => { if (to > from) { const t = cased(l, raw.slice(from, to)), w = ruler.measureText(t).width; segs.push({ t, hi, x, w, at: at + from, n: to - from }); x += w; } from = to + 1; };
-    for (let i = 0; i < raw.length; i++) if (raw[i] === '*') { push(i); hi = !hi; }
-    push(raw.length);
-    const line = { segs, w: Math.max(0, x - (l.ls || 0)), at, n: raw.length }; at += raw.length + 1; return line;
-  });
+const spaced = (g, l) => { if ('letterSpacing' in g) g.letterSpacing = (l.ls || 0) + 'px'; };
+const wide = (l, st, t) => { ruler.font = fontOf(l, st); spaced(ruler, l); return ruler.measureText(cased(l, t)).width; };
+const WARPS = { arc: 'Arc', arch: 'Arch', bulge: 'Bulge', flag: 'Flag', rise: 'Rise' };
+const laid = new WeakMap();
+// where everything in a text layer goes: lines, their pieces, and how the warp bends each column
+function layout(l) {
+  const key = JSON.stringify([l.text, l.runs, l.font, l.size, l.lh, l.ls, l.caps, l.align, l.wrap, l.box, l.warp, l.bend, l.i, fontTick]), had = laid.get(l); if (had?.key === key) return had;
+  const st = chars(l), pad = l.box ? l.size * .22 : 0, room = l.wrap ? Math.max(l.size * .5, l.wrap - pad * 2) : Infinity, list = [];
+  const pieces = (a, b) => { const segs = []; let x = 0; while (a < b) { let e = a + 1; while (e < b && st[e] === st[a]) e++; const t = l.text.slice(a, e), w = wide(l, st[a], t); segs.push({ t: cased(l, t), st: st[a], x, w, at: a, n: e - a }); x += w; a = e; } return { segs, w: x }; };
+  let at = 0;
+  for (const raw of l.text.split('\n')) {
+    const end = at + raw.length; let a = at;
+    for (;;) { // break at spaces when the text has a box
+      let b = end; if (pieces(a, b).w > room) { b = a; for (let i = a + 1; i <= end; i++) if (i === end || l.text[i] === ' ') { if (pieces(a, i).w > room) break; b = i; } if (b === a) { b = a + 1; while (b < end && l.text[b] !== ' ' && pieces(a, b + 1).w <= room) b++; } }
+      const p = pieces(a, b), z = Math.max(...(b > a ? st.slice(a, b) : [st[a - 1] || PLAIN]).map((q) => q.z || 1)); list.push({ ...p, w: Math.max(0, p.w - (l.ls || 0)), at: a, n: b - a, size: l.size * z }); if (b >= end) break; a = l.text[b] === ' ' ? b + 1 : b;
+    }
+    at = end + 1;
+  }
+  const w = l.wrap || Math.max(20, ...list.map((x) => x.w)) + pad * 2; let y = l.box ? l.size * .12 : 0;
+  for (const n of list) { n.y = y; n.h = n.size * l.lh; y += n.h; n.x = l.align === 'left' ? pad : l.align === 'right' ? w - pad - n.w : (w - n.w) / 2; ruler.font = `${(FONTS[l.font] || [0, 400])[1]} ${n.size}px "${(FONTS[l.font] || [l.font.replace(/^(sys|own):/, '')])[0]}", Impact, sans-serif`; n.cap = ruler.measureText('H').actualBoundingBoxAscent; n.base = n.y + (n.h + n.cap) / 2; }
+  const h = y + (l.box ? l.size * .12 : 0), bend = (l.warp && l.bend || 0) / 100, out = { key, list, w, h, ox: 0, oy: 0, W: w, H: h, col: null };
+  if (bend) { // each column of the flat text gets a middle point, a turn and a stretch
+    const m = h / 2, R = w / 2 / (bend * 1.5), COL = { arc: (t) => ({ x: R * Math.sin(t * bend * 1.5), y: m + R * (1 - Math.cos(t * bend * 1.5)), a: t * bend * 1.5, s: 1 }), arch: (t) => ({ x: t * w / 2, y: m + bend * w * .22 * t * t, a: 0, s: 1 }), bulge: (t) => ({ x: t * w / 2, y: m, a: 0, s: bend > 0 ? 1 + bend * (1 - t * t) : 1 / (1 - bend * (1 - t * t)) }), flag: (t) => ({ x: t * w / 2, y: m - bend * w * .12 * Math.sin(t * Math.PI), a: 0, s: 1 }), rise: (t) => ({ x: t * w / 2, y: m - bend * w * .18 * Math.sin(t * Math.PI / 2), a: 0, s: 1 }) }[l.warp] || ((t) => ({ x: t * w / 2, y: m, a: 0, s: 1 }));
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (let i = 0; i <= 40; i++) { const q = COL(i / 20 - 1); for (const e of [-m, m]) { const X = q.x - Math.sin(q.a) * e * q.s, Y = q.y + Math.cos(q.a) * e * q.s; x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y); } }
+    out.col = (x) => { const q = COL(x / w * 2 - 1); return { ...q, x: q.x - x0, y: q.y - y0 }; }; out.W = x1 - x0; out.H = y1 - y0;
+  }
+  laid.set(l, out); return out;
 }
 function fitText(l) {
-  const ls = lines(l), p = l.box ? l.size * .22 : 0, w = Math.max(20, ...ls.map((x) => x.w)) + p * 2, h = ls.length * l.size * l.lh + p * 1.1;
-  const dx = l.w ? (l.align === 'left' ? 1 : l.align === 'right' ? -1 : 0) * (w - l.w) / 2 : 0, a = (l.rot || 0) * Math.PI / 180;
-  l.x += dx * Math.cos(a); l.y += dx * Math.sin(a); l.w = w; l.h = h;
+  const { W: w, H: h } = layout(l), dx = l.w ? (l.align === 'left' ? 1 : l.align === 'right' ? -1 : 0) * (w - l.w) / 2 : 0, dy = l.h && l.pin ? (h - l.h) / 2 : 0, a = (l.rot || 0) * Math.PI / 180;
+  l.x += dx * Math.cos(a) - dy * Math.sin(a); l.y += dx * Math.sin(a) + dy * Math.cos(a); l.w = w; l.h = h;
 }
-const lineX = (l, line) => { const p = l.box ? l.size * .22 : 0; return l.align === 'left' ? p : l.align === 'right' ? l.w - p - line.w : (l.w - line.w) / 2; };
-function caretAt(l, i) {
-  const all = lines(l), n = Math.max(0, all.findIndex((x) => i <= x.at + x.n)), line = all[n]; let x = 0;
-  for (const s of line.segs) { if (i >= s.at + s.n) x = s.x + s.w; else { if (i > s.at) x = s.x + ruler.measureText(s.t.slice(0, i - s.at)).width; break; } }
-  return { x: lineX(l, line) + x, y: (l.box ? l.size * .12 : 0) + n * l.size * l.lh, h: l.size * l.lh };
-}
+const bent = (o, x, y) => { if (!o.col) return [x, y]; const q = o.col(x), e = (y - o.h / 2) * q.s; return [q.x - Math.sin(q.a) * e, q.y + Math.cos(q.a) * e]; };
+const lineOf = (o, i) => { let n = 0; while (n < o.list.length - 1 && o.list[n + 1].at <= i) n++; return n; };
+function flatX(l, line, i) { let x = 0; for (const s of line.segs) { if (i >= s.at + s.n) x = s.x + s.w; else { if (i > s.at) x = s.x + wide(l, s.st, l.text.slice(s.at, i)); break; } } return line.x + Math.min(x, line.w + Math.max(0, l.ls || 0)); }
+function caretAt(l, i) { const o = layout(l), n = lineOf(o, i), line = o.list[n], x = flatX(l, line, i); return { a: bent(o, x, line.y + line.h * .06), b: bent(o, x, line.y + line.h * .94), line: n }; }
+// the character gap nearest to a point in the layer
+function gapAt(l, x, y, only) { const o = layout(l); let best = Infinity, at = 0; o.list.forEach((line, n) => { if (only !== undefined && n !== only) return; for (let i = line.at; i <= line.at + line.n; i++) { const [u, v] = bent(o, flatX(l, line, i), line.y + line.h / 2), d = (u - x) ** 2 + ((v - y) * 3) ** 2; if (d < best) { best = d; at = i; } } }); return at; }
+function highlight(l, a, b) { const o = layout(l), out = []; for (const line of o.list) { const s = Math.max(a, line.at), e = Math.min(b, line.at + line.n); if (e < s || (e === s && !(a <= s && b > e && line.n === 0))) continue; const x0 = flatX(l, line, s), x1 = Math.max(flatX(l, line, e), x0 + 8), n = o.col ? 16 : 1, top = [], low = []; for (let i = 0; i <= n; i++) { const x = x0 + (x1 - x0) * i / n; top.push(bent(o, x, line.y)); low.unshift(bent(o, x, line.y + line.h)); } out.push([...top, ...low]); } return out; }
 function paintText(g, l) {
-  const all = lines(l), lh = l.size * l.lh, top = l.box ? l.size * .12 : 0;
-  if (l.box) { g.fillStyle = l.boxc; g.beginPath(); g.roundRect(0, 0, l.w, l.h, l.size * .1); g.fill(); }
-  g.font = fontOf(l, l.size); if ('letterSpacing' in g) g.letterSpacing = (l.ls || 0) + 'px';
-  g.textBaseline = 'alphabetic'; const cap = g.measureText('H').actualBoundingBoxAscent;
-  const each = (fn) => all.forEach((line, i) => line.segs.forEach((s) => fn(s, lineX(l, line) + s.x, top + i * lh + (lh + cap) / 2)));
-  if (l.ol) { g.lineJoin = 'round'; g.lineWidth = l.ol * 2; g.strokeStyle = l.olc; each((s, x, y) => g.strokeText(s.t, x, y)); }
-  each((s, x, y) => {
-    if (l.fade) { const f = g.createLinearGradient(0, y - cap, 0, y); f.addColorStop(.1, s.hi ? l.hic : l.c); f.addColorStop(1, l.c2); g.fillStyle = f; } else g.fillStyle = s.hi ? l.hic : l.c;
-    g.fillText(s.t, x, y);
+  const o = layout(l); if (!o.col) return flatText(g, l, o);
+  const k = g.getTransform().a, m = Math.ceil((l.ol + l.size * .3) * k) / k, t = canvas((o.w + m * 2) * k, (o.h + m * 2) * k), q = t.getContext('2d'); q.scale(k, k); q.translate(m, m); q.lineCap = q.lineJoin = 'round'; flatText(q, l, o);
+  const step = 1 / k, reach = (o.h / 2 + m); g.imageSmoothingQuality = 'high';
+  for (let x = -m; x < o.w + m; x += step) { const c = o.col(x + step / 2), n = o.col(x + step * 1.5), far = Math.abs(n.a - c.a) * reach + Math.hypot(n.x - c.x, 0) + .7 * step; g.save(); g.translate(c.x, c.y); g.rotate(c.a); g.scale(1, c.s); g.drawImage(t, Math.round((x + m) * k), 0, 1, t.height, -far / 2, -reach, far, t.height / k); g.restore(); }
+}
+function flatText(g, l, o) {
+  if (l.box) { g.fillStyle = l.boxc; g.beginPath(); g.roundRect(0, 0, o.w, o.h, l.size * .1); g.fill(); }
+  g.textBaseline = 'alphabetic'; spaced(g, l); const each = (fn) => o.list.forEach((line) => line.segs.forEach((s) => { g.font = fontOf(l, s.st); fn(s, line.x + s.x, line.base, line); })), px1 = (s) => l.size * (s.st.z || 1);
+  if (l.ol) { g.lineJoin = 'round'; g.strokeStyle = l.olc; each((s, x, y) => { g.lineWidth = l.ol * 2 + (s.st.b ?? l.b ? px1(s) * .045 : 0); g.strokeText(s.t, x, y); if (s.st.u ?? l.u) g.strokeRect(x, y + px1(s) * .09, s.w, px1(s) * .07); }); }
+  each((s, x, y, line) => {
+    const c = s.st.c || l.c; if (l.fade) { const f = g.createLinearGradient(0, y - line.cap, 0, y); f.addColorStop(.1, c); f.addColorStop(1, l.c2); g.fillStyle = f; } else g.fillStyle = c;
+    g.fillText(s.t, x, y); if (s.st.b ?? l.b) { g.lineWidth = px1(s) * .045; g.strokeStyle = g.fillStyle; g.lineJoin = 'round'; g.strokeText(s.t, x, y); } if (s.st.u ?? l.u) g.fillRect(x, y + px1(s) * .09, s.w, px1(s) * .07);
   });
 }
 
@@ -94,6 +117,11 @@ function arrow(g, l, pts) {
   else { g.moveTo(x - Math.cos(a - .7) * n, y - Math.sin(a - .7) * n); g.lineTo(x, y); g.lineTo(x - Math.cos(a + .7) * n, y - Math.sin(a + .7) * n); g.stroke(); }
 }
 const badge = (g, l, mark) => { g.beginPath(); g.ellipse(l.w / 2, l.h / 2, l.w / 2, l.h / 2, 0, 0, TAU); g.fill(); g.strokeStyle = l.c2; g.lineWidth = Math.min(l.w, l.h) * .13; g.beginPath(); for (const m of mark) m.forEach(([x, y], i) => g[i ? 'lineTo' : 'moveTo'](x * l.w, y * l.h)); g.stroke(); };
+const label = (g, l, t, x, y, size, c, align = 'center') => { g.fillStyle = c; g.font = `800 ${size}px Montserrat, Arial, sans-serif`; g.textAlign = align; g.textBaseline = 'alphabetic'; const m = g.measureText('H').actualBoundingBoxAscent; g.fillText(t, x, y + m / 2); g.textAlign = 'left'; };
+const pill = (g, x, y, w, h, r) => { g.beginPath(); g.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); g.fill(); };
+const star = (g, l, n, inner) => { g.beginPath(); for (let i = 0; i < n * 2; i++) { const a = i / n * Math.PI - Math.PI / 2, r = i % 2 ? inner : 1; g.lineTo(l.w / 2 + Math.cos(a) * r * l.w / 2, l.h / 2 + Math.sin(a) * r * l.h / 2); } g.closePath(); g.fill(); };
+// words inside a part, editable in Properties
+const LABELS = { subscribe: 'Subscribe', live: 'LIVE', stamp: '12:34', search: 'how to', burst: 'NEW', tag: '$0', number: '1', versus: 'VS', banner: 'FREE', bubble: 'Wait, what?' };
 const SHAPES = {
   straight: ['Arrow', (g, l) => arrow(g, l, [[0, .5], [.3, .5, .7, .5, 1, .5]]), 420, 120, 'line'],
   curve: ['Curved arrow', (g, l) => arrow(g, l, [[0, .1], [.35, -.1, .95, .1, 1, 1]]), 360, 260, 'line'],
@@ -104,6 +132,31 @@ const SHAPES = {
   cross: ['Cross', (g, l) => badge(g, l, [[[.34, .34], [.66, .66]], [[.66, .34], [.34, .66]]]), 180, 180, 'fill2', '#ff3b3b'],
   ring: ['Circle mark', (g, l) => line(g, l, [[.62, .04], [.25, -.05, 0, .2, 0, .52], [0, .85, .25, 1, .52, 1], [.82, 1, 1, .78, 1, .48], [1, .15, .72, .02, .36, .1]]), 420, 300, 'line', '#ff3b3b'],
   underline: ['Underline', (g, l) => { line(g, l, [[0, .35], [.3, .1, .7, .05, 1, .2]]); line(g, l, [[.12, .9], [.4, .6, .7, .55, .92, .65]]); }, 480, 60, 'line', '#ff3b3b'],
+  fat: ['Big curved arrow', (g, l) => { g.beginPath(); g.moveTo(0, l.h * .1); g.bezierCurveTo(l.w * .45, -l.h * .05, l.w * .84, l.h * .12, l.w * .87, l.h * .56); g.lineTo(l.w, l.h * .54); g.lineTo(l.w * .76, l.h); g.lineTo(l.w * .46, l.h * .62); g.lineTo(l.w * .62, l.h * .6); g.bezierCurveTo(l.w * .58, l.h * .3, l.w * .35, l.h * .14, 0, l.h * .1); g.closePath(); g.fill(); }, 400, 360, 'fill', '#ff2d2d'],
+  double: ['Two-way arrow', (g, l) => { const n = Math.min(.4, .55 * l.h / l.w); poly(g, [[0, .5], [n, 0], [n, .3], [1 - n, .3], [1 - n, 0], [1, .5], [1 - n, 1], [1 - n, .7], [n, .7], [n, 1]], l.w, l.h); g.fill(); }, 460, 200, 'fill'],
+  strike: ['Brush cross', (g, l) => { line(g, l, [[.04, .06], [.35, .3, .7, .68, .97, .96]]); line(g, l, [[.95, .03], [.66, .32, .3, .66, .03, .97]]); }, 300, 300, 'line', '#ff2d2d', 46],
+  check: ['Brush tick', (g, l) => line(g, l, [[.03, .55], [.15, .65, .28, .8, .36, .96], [.5, .62, .7, .28, .97, .04]]), 340, 280, 'line', '#22c55e', 46],
+  marker: ['Highlighter', (g, l) => { g.globalAlpha = .75; poly(g, [[.01, .12], [.5, .04], [.99, .1], [1, .86], [.52, .95], [0, .9]], l.w, l.h); g.fill(); g.globalAlpha = 1; }, 520, 120, 'fill', '#ffe600'],
+  spark: ['Surprise lines', (g, l) => { for (const [a, b] of [[-1, .1], [-.5, .02], [0, 0], [.5, .02], [1, .1]]) { const x = l.w / 2, y = l.h, q = a * .95, r0 = .5, r1 = 1 - b; g.beginPath(); g.moveTo(x + Math.sin(q) * r0 * l.w * .58, y - Math.cos(q) * r0 * l.h); g.lineTo(x + Math.sin(q) * r1 * l.w * .58, y - Math.cos(q) * r1 * l.h); g.stroke(); } }, 340, 220, 'line', '#ffd92e', 22],
+  play: ['Play button', (g, l) => { pill(g, 0, 0, l.w, l.h, l.h * .24); g.fillStyle = l.c2; poly(g, [[.4, .28], [.4, .72], [.68, .5]], l.w, l.h); g.fill(); }, 380, 266, 'fill2', '#ff0033'],
+  subscribe: ['Subscribe button', (g, l) => { pill(g, 0, 0, l.w, l.h, l.h); label(g, l, l.label, l.w / 2, l.h / 2, l.h * .36, l.c2); }, 460, 130, 'fill2', '#ff0033'],
+  bar: ['Progress bar', (g, l) => { const y = l.h / 2, t = l.h * .3, at = l.w * .62; const c = l.c; g.fillStyle = '#ffffff70'; g.fillRect(0, y - t / 2, l.w, t); g.fillStyle = c; g.fillRect(0, y - t / 2, at, t); g.beginPath(); g.arc(at, y, l.h / 2, 0, TAU); g.fill(); }, 1920, 44, 'fill', '#ff0033'],
+  stamp: ['Video length', (g, l) => { pill(g, 0, 0, l.w, l.h, l.h * .16); label(g, l, l.label, l.w / 2, l.h / 2, l.h * .56, l.c2); }, 220, 96, 'fill2', '#111111'],
+  live: ['Live badge', (g, l) => { pill(g, 0, 0, l.w, l.h, l.h * .16); g.fillStyle = l.c2; g.beginPath(); g.arc(l.h * .5, l.h / 2, l.h * .15, 0, TAU); g.fill(); label(g, l, l.label, (l.w + l.h * .5) / 2, l.h / 2, l.h * .5, l.c2); }, 300, 110, 'fill2', '#ff0033'],
+  verified: ['Verified tick', (g, l) => { star(g, l, 12, .88); g.strokeStyle = l.c2; g.lineWidth = Math.min(l.w, l.h) * .1; g.beginPath(); g.moveTo(l.w * .29, l.h * .52); g.lineTo(l.w * .44, l.h * .66); g.lineTo(l.w * .72, l.h * .36); g.stroke(); }, 180, 180, 'fill2', '#1d9bf0'],
+  cursor: ['Mouse pointer', (g, l) => { poly(g, [[.04, .02], [.04, .8], [.26, .62], [.42, .97], [.6, .89], [.45, .55], [.76, .53]], l.w, l.h); g.strokeStyle = l.c2; g.lineWidth = Math.min(l.w, l.h) * .09; g.stroke(); g.fill(); }, 210, 250, 'fill2', '#ffffff'],
+  search: ['Search bar', (g, l) => { pill(g, 0, 0, l.w, l.h, l.h); const r = l.h * .17, x = l.w - l.h * .62, y = l.h * .46; g.strokeStyle = l.c2; g.lineWidth = l.h * .065; g.beginPath(); g.arc(x, y, r, 0, TAU); g.moveTo(x + r * .75, y + r * .75); g.lineTo(x + r * 1.6, y + r * 1.6); g.stroke(); label(g, l, l.label, l.h * .45, l.h / 2, l.h * .38, l.c2, 'left'); }, 900, 130, 'fill2', '#ffffff'],
+  record: ['Camera frame', (g, l) => { const n = Math.min(l.w, l.h) * .16; g.lineCap = 'butt'; g.lineJoin = 'miter'; for (const [x, y, a, b] of [[0, 0, 1, 1], [1, 0, -1, 1], [1, 1, -1, -1], [0, 1, 1, -1]]) { g.beginPath(); g.moveTo(x * l.w + a * n, y * l.h); g.lineTo(x * l.w, y * l.h); g.lineTo(x * l.w, y * l.h + b * n); g.stroke(); } g.fillStyle = '#ff0033'; g.beginPath(); g.arc(n * .75, n * .75, n * .22, 0, TAU); g.fill(); label(g, l, 'REC', n * 1.15, n * .75, n * .42, l.c, 'left'); }, 1700, 900, 'line', '#ffffff', 12],
+  bubble: ['Speech bubble', (g, l) => { pill(g, 0, 0, l.w, l.h * .82, l.h * .24); poly(g, [[.16, .78], [.36, .78], [.14, 1]], l.w, l.h); g.fill(); label(g, l, l.label, l.w / 2, l.h * .41, Math.min(l.h * .26, l.w / Math.max(4, l.label.length) * 1.35), l.c2); }, 560, 270, 'fill2', '#ffffff'],
+  burst: ['Starburst', (g, l) => { star(g, l, 16, .82); label(g, l, l.label, l.w / 2, l.h / 2, Math.min(l.h * .26, l.w / Math.max(2, l.label.length)), l.c2); }, 320, 320, 'fill2', '#ff2d2d'],
+  tag: ['Price tag', (g, l) => { const n = Math.min(l.w * .3, l.h * .5); g.beginPath(); g.moveTo(n, 0); g.lineTo(l.w, 0); g.lineTo(l.w, l.h); g.lineTo(n, l.h); g.lineTo(0, l.h / 2); g.closePath(); g.moveTo(n + l.h * .09, l.h / 2); g.arc(n, l.h / 2, l.h * .09, 0, TAU, true); g.fill('evenodd'); label(g, l, l.label, (l.w + n * 1.2) / 2, l.h / 2, l.h * .5, l.c2); }, 420, 190, 'fill2', '#22c55e'],
+  number: ['Number', (g, l) => { g.beginPath(); g.ellipse(l.w / 2, l.h / 2, l.w / 2, l.h / 2, 0, 0, TAU); g.fill(); label(g, l, l.label, l.w / 2, l.h / 2, l.h * .56, l.c2); }, 190, 190, 'fill2', '#ff2d2d'],
+  versus: ['VS badge', (g, l) => { poly(g, [[.14, 0], [1, 0], [.86, 1], [0, 1]], l.w, l.h); g.fill(); label(g, l, l.label, l.w / 2, l.h / 2, l.h * .62, l.c2); }, 300, 190, 'fill2', '#ff2d2d'],
+  banner: ['Label', (g, l) => { pill(g, 0, 0, l.w, l.h, l.h * .12); label(g, l, l.label, l.w / 2, l.h / 2, l.h * .62, l.c2); }, 440, 150, 'fill2', '#ffd92e'],
+  divide: ['Before and after line', (g, l) => { poly(g, [[.62, 0], [1, 0], [.38, 1], [0, 1]], l.w, l.h); g.fill(); }, 110, 1080, 'fill', '#ffffff'],
+  frame: ['Photo frame', (g, l) => { g.lineJoin = 'miter'; g.strokeRect(l.sw / 2, l.sw / 2, l.w - l.sw, l.h - l.sw); }, 760, 460, 'line', '#ffffff', 22],
+  bolt: ['Lightning', (g, l) => { poly(g, [[.62, 0], [.08, .58], [.46, .58], [.32, 1], [.92, .38], [.54, .38]], l.w, l.h); g.fill(); }, 220, 320, 'fill', '#ffd92e'],
+  star: ['Star', (g, l) => star(g, l, 5, .42), 260, 250, 'fill', '#ffd92e'],
   rect: ['Rectangle', (g, l) => { g.beginPath(); g.roundRect(0, 0, l.w, l.h, Math.min(l.rad || 0, l.w / 2, l.h / 2)); g.fill(); }, 480, 270, 'box'],
   ellipse: ['Ellipse', (g, l) => { g.beginPath(); g.ellipse(l.w / 2, l.h / 2, l.w / 2, l.h / 2, 0, 0, TAU); g.fill(); }, 320, 320, 'fill'],
   triangle: ['Triangle', (g, l) => { poly(g, [[.5, 0], [1, 1], [0, 1]], l.w, l.h); g.fill(); }, 320, 280, 'fill'],
@@ -119,6 +172,11 @@ const FILLS = {
   fade: ['Fade', (g, l) => { const a = l.ang * Math.PI / 180, x = Math.cos(a) * l.w / 2, y = Math.sin(a) * l.h / 2, f = g.createLinearGradient(l.w / 2 + x, l.h / 2 + y, l.w / 2 - x, l.h / 2 - y); f.addColorStop(0, rgba(l.c, l.amt / 100)); f.addColorStop(.1 + l.sz / 112, rgba(l.c, 0)); g.fillStyle = f; g.fillRect(0, 0, l.w, l.h); }, { c: '#000000', ang: 90, amt: 90, sz: 60 }],
   vignette: ['Vignette', (g, l) => radial(g, l.w, l.h, [[0, rgba(l.c, 0)], [Math.min(.95, l.sz / 110), rgba(l.c, 0)], [1, rgba(l.c, l.amt / 100)]], .72), { c: '#000000', amt: 80, sz: 35 }],
   glow: ['Glow', (g, l) => radial(g, l.w, l.h, [[0, rgba(l.c, l.amt / 100)], [.35, rgba(l.c, l.amt / 260)], [.7, rgba(l.c, l.amt / 1400)], [1, rgba(l.c, 0)]]), { c: '#ffffff', amt: 80, blend: 'screen' }],
+  rays: ['Sun rays', (g, l) => { g.fillStyle = l.c2; g.fillRect(0, 0, l.w, l.h); g.fillStyle = l.c; const n = 8 + Math.round(l.sz / 4), r = l.w; for (let i = 0; i < n; i++) { const a = i / n * TAU, b = a + Math.PI / n; g.beginPath(); g.moveTo(l.w / 2, l.h / 2); g.lineTo(l.w / 2 + Math.cos(a) * r, l.h / 2 + Math.sin(a) * r); g.lineTo(l.w / 2 + Math.cos(b) * r, l.h / 2 + Math.sin(b) * r); g.fill(); } radial(g, l.w, l.h, [[0, rgba('#ffffff', .25)], [1, rgba('#000000', .35)]], .7); }, { c: '#ffb300', c2: '#ff8a00', sz: 40 }],
+  split: ['Two halves', (g, l) => { const k = Math.tan((l.ang - 90) * Math.PI / 180) * l.h / 2; g.fillStyle = l.c; g.fillRect(0, 0, l.w, l.h); g.fillStyle = l.c2; g.beginPath(); g.moveTo(l.w / 2 - k, 0); g.lineTo(l.w, 0); g.lineTo(l.w, l.h); g.lineTo(l.w / 2 + k, l.h); g.fill(); radial(g, l.w, l.h, [[.3, rgba('#000000', 0)], [1, rgba('#000000', .5)]], .7); }, { c: '#c81e1e', c2: '#15803d', ang: 80 }],
+  grid: ['Grid', (g, l) => { g.fillStyle = l.c2; g.fillRect(0, 0, l.w, l.h); g.strokeStyle = l.c; g.lineWidth = 2; const n = 40 + l.sz * 1.6; g.beginPath(); for (let x = l.w / 2 % n; x < l.w; x += n) { g.moveTo(x, 0); g.lineTo(x, l.h); } for (let y = l.h / 2 % n; y < l.h; y += n) { g.moveTo(0, y); g.lineTo(l.w, y); } g.stroke(); radial(g, l.w, l.h, [[.15, rgba(l.c2, 0)], [1, rgba(l.c2, 1)]], .62); }, { c: '#5a5a63', c2: '#0a0a0c', sz: 35 }],
+  dots: ['Comic dots', (g, l) => { g.fillStyle = l.c2; g.fillRect(0, 0, l.w, l.h); g.fillStyle = l.c; const n = 22 + l.sz * .6; g.beginPath(); for (let y = 0, i = 0; y < l.h + n; y += n * .5, i++) for (let x = i % 2 ? n / 2 : 0; x < l.w + n; x += n) { const r = n * .46 * Math.pow(y / l.h, .8); if (r > .5) { g.moveTo(x + r, y); g.arc(x, y, r, 0, TAU); } } g.fill(); }, { c: '#e11d48', c2: '#ff4d6d', sz: 35 }],
+  speed: ['Speed lines', (g, l) => { const r = rand(5); g.fillStyle = rgba(l.c, l.amt / 100); for (let i = 0; i < 90; i++) { const a = r() * TAU, w = .004 + r() * .016, d = .3 + r() * .22; g.beginPath(); g.moveTo(l.w / 2 + Math.cos(a) * l.w * d, l.h / 2 + Math.sin(a) * l.h * d * 1.1); g.lineTo(l.w / 2 + Math.cos(a - w) * l.w, l.h / 2 + Math.sin(a - w) * l.w); g.lineTo(l.w / 2 + Math.cos(a + w) * l.w, l.h / 2 + Math.sin(a + w) * l.w); g.fill(); } }, { c: '#ffffff', amt: 85 }],
   grain: ['Grain', (g, l) => { const t = canvas(256, 256), q = t.getContext('2d'), im = q.createImageData(256, 256), r = rand(9); for (let i = 0; i < im.data.length; i += 4) { im.data[i] = im.data[i + 1] = im.data[i + 2] = r() * 255; im.data[i + 3] = l.amt * 1.6; } q.putImageData(im, 0, 0); const p = g.createPattern(t, 'repeat'), z = 1 + l.sz / 50; g.save(); g.scale(z, z); g.fillStyle = p; g.fillRect(0, 0, l.w / z, l.h / z); g.restore(); }, { amt: 30, sz: 30, blend: 'overlay' }],
 };
 
@@ -128,22 +186,58 @@ function paint(g, l) {
   if (l.type === 'text') paintText(g, l);
   else if (l.type === 'fill') FILLS[l.kind][1](g, l);
   else if (l.type === 'shape') { const s = SHAPES[l.kind]; g.fillStyle = g.strokeStyle = l.c; if (l.grad && s[4] !== 'line') { const f = g.createLinearGradient(0, 0, 0, l.h); f.addColorStop(0, l.c); f.addColorStop(1, l.gradc); g.fillStyle = f; } g.lineWidth = l.sw || 1; s[1](g, l); }
-  else if (l.type === 'draw') { g.save(); g.scale(l.w / W, l.h / H); for (const s of l.strokes) stroke(g, s); g.restore(); }
+  else if (l.type === 'draw') { g.save(); g.scale(l.w / W, l.h / H); paintStrokes(g, l, g.getTransform().a); g.restore(); }
   else if (l.type === 'image') {
     const a = assets.get(l.asset); if (!a) return;
     g.save(); g.beginPath(); g.roundRect(0, 0, l.w, l.h, Math.min(l.rad || 0, l.w / 2, l.h / 2)); if (l.rad) g.clip();
     g.imageSmoothingQuality = 'high'; g.drawImage(a.img, ...l.src, 0, 0, l.w, l.h); g.restore();
   }
 }
-function stroke(g, s) {
+/* ---------- brushes: s size, h hardness, t tip, a angle, r roundness, sp spacing, sc scatter, js and ja random size and angle ---------- */
+const TIPS = {
+  round: (g) => { g.beginPath(); g.arc(128, 128, 128, 0, TAU); g.fill(); },
+  square: (g) => g.fillRect(16, 16, 224, 224),
+  chalk: (g, r) => { for (let i = 0; i < 2600; i++) { const a = r() * TAU, d = 112 * Math.sqrt(r()), n = 2 + r() * 7; g.globalAlpha = .35 + r() * .65; g.fillRect(128 + Math.cos(a) * d, 128 + Math.sin(a) * d * .8, n, n); } g.globalAlpha = 1; g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 1500; i++) g.fillRect(r() * 256, r() * 256, 1 + r() * 7, 1 + r() * 7); },
+  bristle: (g, r) => { for (let i = 0; i < 85; i++) { const y = 8 + r() * 240, n = 1.5 + r() * 5; g.globalAlpha = .3 + r() * .7; g.beginPath(); g.ellipse(128 + (r() - .5) * 36, y, 7 + r() * 13, n, 0, 0, TAU); g.fill(); } },
+  spatter: (g, r) => { for (let i = 0; i < 95; i++) { const a = r() * TAU, d = 118 * Math.pow(r(), .7), n = (1 - d / 150) * (3 + r() * 15); g.beginPath(); g.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, n, 0, TAU); g.fill(); } },
+  sponge: (g, r) => { for (let i = 0; i < 230; i++) { const a = r() * TAU, d = 108 * Math.sqrt(r()); g.globalAlpha = .5 + r() * .5; g.beginPath(); g.arc(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, 3 + r() * 11, 0, TAU); g.fill(); } g.globalAlpha = 1; g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 190; i++) { g.beginPath(); g.arc(r() * 256, r() * 256, 2 + r() * 8, 0, TAU); g.fill(); } },
+};
+const tipArt = {}, stamps = new Map();
+const tipShape = (t) => (tipArt[t] ||= (() => { const c = canvas(256, 256); (TIPS[t] || TIPS.round)(c.getContext('2d'), rand(7)); return c; })());
+function stamp(s, k) { // one dab of the brush, coloured, `over` times as wide as the brush so soft edges fit
+  const t = TIPS[s.t] ? s.t : 'round', d = Math.max(1, Math.min(1400, Math.ceil(s.s * k))), h = (s.h ?? 100) / 100, key = [t, d, h, s.c].join(), had = stamps.get(key); if (had) return had;
+  const soft = t === 'round' ? 0 : (1 - h) * .22, over = 1 + soft * 3, n = Math.ceil(d * over), c = canvas(n, n), g = c.getContext('2d');
+  if (t === 'round') { const r = n / 2, e = Math.min(h, Math.max(0, 1 - 1.2 / r)), f = g.createRadialGradient(r, r, 0, r, r, r); f.addColorStop(0, s.c); for (let i = 0; i <= 8; i++) { const q = i / 8; f.addColorStop(e + (1 - e) * q, rgba(s.c, .5 + .5 * Math.cos(q * Math.PI))); } g.fillStyle = f; g.fillRect(0, 0, n, n); }
+  else { g.imageSmoothingQuality = 'high'; g.drawImage(tipShape(t), (n - d) / 2, (n - d) / 2, d, d); g.globalCompositeOperation = 'source-in'; g.fillStyle = s.c; g.fillRect(0, 0, n, n); }
+  const out = { c: soft * d > .5 ? blurred(c, soft * d) : c, over }; if (stamps.size > 40) stamps.delete(stamps.keys().next().value); stamps.set(key, out); return out;
+}
+// lay dabs along a stroke, carrying on from where `was` stopped
+function dabs(g, s, k, was = {}) {
+  const p = s.p, m = stamp(s, k), round = (s.r ?? 100) / 100, step = Math.max(.6, s.s * (s.sp ?? 25) / 100 * Math.max(.2, round)); was.r ||= rand(s.q || 1);
+  const dab = (x, y) => { const r = was.r, z = s.s * m.over * (1 - (s.js || 0) / 100 * r()), a = (s.a || 0) + (r() - .5) * 3.6 * (s.ja || 0), sc = s.s * (s.sc || 0) / 100; g.save(); g.translate(x + (r() - .5) * 2 * sc, y + (r() - .5) * 2 * sc); g.rotate(a * Math.PI / 180); g.scale(1, round); g.drawImage(m.c, -z / 2, -z / 2, z, z); g.restore(); };
+  if (!was.i) { dab(p[0], p[1]); was.i = 2; was.left = step; }
+  for (; was.i < p.length; was.i += 2) { const i = was.i, x = p[i - 2], y = p[i - 1], u = p[i] - x, v = p[i + 1] - y, n = Math.hypot(u, v); let d = was.left; for (; d <= n; d += step) dab(x + u * d / n, y + v * d / n); was.left = d - n; }
+  return was;
+}
+const plain = (s) => (s.t || 'round') === 'round' && (s.h ?? 100) >= 100 && (s.r ?? 100) >= 100 && (s.sp ?? 25) <= 25 && !s.sc && !s.js;
+function stroke(g, s, k) {
+  if (!plain(s)) return dabs(g, s, k);
   const p = s.p; g.lineCap = g.lineJoin = 'round'; g.lineWidth = s.s; g.strokeStyle = s.c; g.beginPath(); g.moveTo(p[0], p[1]);
   if (p.length < 6) g.lineTo(p[p.length - 2] + .01, p[p.length - 1]);
   else { let i = 2; for (; i < p.length - 2; i += 2) g.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 2]) / 2, (p[i + 1] + p[i + 3]) / 2); g.lineTo(p[i], p[i + 1]); }
   g.stroke();
 }
+// finished strokes stay painted on one canvas, so a long drawing costs no more than its newest stroke
+const baked = new WeakMap();
+function paintStrokes(g, l, k) {
+  const all = l.strokes; k = Math.min(2.5, k); let b = baked.get(all);
+  if (!b || k > b.k * 1.001 || k < b.k * .4 || b.n > all.length) { const K = b && k > b.k && k < b.k * 1.25 ? Math.min(2.5, k * 1.25) : k; b = { k: K, n: 0, c: canvas(W * K, H * K) }; b.g = b.c.getContext('2d'); b.g.scale(K, K); baked.set(all, b); }
+  for (; b.n < all.length; b.n++, b.was = null) { const s = all[b.n], last = b.n === all.length - 1; if (s.fill) { const a = assets.get(s.fill); if (a) b.g.drawImage(a.img, 0, 0, W, H); } else if (plain(s)) { if (last) break; stroke(b.g, s, b.k); } else { b.was = dabs(b.g, s, b.k, b.was || {}); if (last) break; } }
+  g.drawImage(b.c, 0, 0, W, H); const s = all[all.length - 1]; if (s && !s.fill && plain(s)) stroke(g, s, k);
+}
 const FREE = new Set(['x', 'y', 'rot', 'op', 'blend', 'name', 'hide', 'lock', 'fx', 'fy', 'id']);
 function sprite(l, scale, cache) {
-  const key = JSON.stringify(l, (k, v) => (FREE.has(k) ? undefined : v)) + scale, had = cache?.get(l.id); if (had?.key === key) return had;
+  const key = JSON.stringify(l, (k, v) => (FREE.has(k) ? undefined : v)) + scale + '/' + fontTick, had = cache?.get(l.id); if (had?.key === key) return had;
   const line = l.type === 'shape' ? (l.sw || 0) * 2 + 30 : l.type === 'text' ? l.size * .3 : 0;
   const pad = Math.ceil((l.ol || 0) + (l.bl || 0) * 3 + line + Math.max((l.gl || 0) * 2.2, l.sh ? (l.shb || 0) * 1.6 + (l.shd || 0) : 0)) + (l.type === 'fill' ? 0 : 2);
   const w = (l.w + pad * 2) * scale, h = (l.h + pad * 2) * scale;
@@ -186,5 +280,6 @@ function compose(c, layers, scale, { cache } = {}) {
 
 /* ---------- new layers ---------- */
 const fill = (kind, o = {}) => ({ type: 'fill', name: FILLS[kind][0], x: W / 2, y: H / 2, w: W, h: H, sz: 50, amt: 50, ang: 0, c: '#ffffff', c2: '#000000', ...FILLS[kind][2], kind, lock: true, ...o });
-const text = (t, x, y, size, o = {}) => ({ type: 'text', name: t || 'Text', text: t, x, y, size, font: 'montserrat', c: '#111111', hic: '#ffd92e', c2: '#8e8e93', boxc: '#111111', align: 'left', lh: 1.02, ls: 0, caps: false, ol: 0, olc: '#000000', ...o });
-const shape = (kind, x, y, o = {}) => { const s = SHAPES[kind]; return { type: 'shape', kind, name: s[0], x, y, w: s[2], h: s[3], c: s[5] || '#111111', c2: '#ffffff', gradc: '#8e8e93', sw: s[4] === 'line' ? s[6] || 24 : 0, ol: 0, olc: '#000000', ...o }; };
+const text = (t, x, y, size, o = {}) => ({ type: 'text', name: t || 'Text', text: t, x, y, size, font: 'montserrat', c: '#111111', c2: '#8e8e93', boxc: '#111111', align: 'left', lh: 1.02, ls: 0, caps: false, ol: 0, olc: '#000000', ...o });
+const shape = (kind, x, y, o = {}) => { const s = SHAPES[kind]; return { type: 'shape', kind, name: s[0], x, y, w: s[2], h: s[3], c: s[5] || '#111111', c2: '#ffffff', gradc: '#8e8e93', sw: s[4] === 'line' ? s[6] || 24 : 0, ol: 0, olc: '#000000', ...(LABELS[kind] ? { label: LABELS[kind] } : {}), ...(DARK[kind] ? { c2: '#111111' } : {}), ...o }; };
+const DARK = { banner: 1, bubble: 1, search: 1, cursor: 1 };

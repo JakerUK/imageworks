@@ -1,7 +1,7 @@
 // The document: selection, dragging, history, photos and saving. Drawing lives in engine.js, the interface in ui.js.
 const $ = (i) => document.getElementById(i), el = (tag, o = {}, ...kids) => { const e = Object.assign(document.createElement(tag), o); e.append(...kids); return e; };
 /* ---------- the document ---------- */
-let layers = [], sel = new Set(), tool = 'move', zoom = .5, px = 0, py = 0, fitted = true, guides = false, dirty = true, serial = 0, area = null, brush = { s: 24, e: 90, soft: 20, back: false }, ink = { fg: '#111111', bg: '#ffffff' };
+let layers = [], sel = new Set(), tool = 'move', zoom = .5, px = 0, py = 0, fitted = true, guides = false, dirty = true, serial = 0, area = null, box1 = null, brush = { s: 24, h: 100, t: 'round', a: 0, r: 100, sp: 10, sc: 0, js: 0, ja: 0 }, rubber = { ...brush, s: 90, h: 80, back: false }, ink = { fg: '#111111', bg: '#ffffff' };
 const cache = new Map(), view = $('view'), page = $('page'), c = $('c'), over = $('over');
 const newId = () => 'l' + Date.now().toString(36) + (serial++).toString(36);
 const find = (id) => layers.find((l) => l.id === id), chosen = () => layers.filter((l) => sel.has(l.id)), one = () => (sel.size === 1 ? find([...sel][0]) : null);
@@ -15,7 +15,7 @@ function describe(a, b) { // what changed, for the History panel
   a = JSON.parse(a || '[]'); b = JSON.parse(b); const word = (l) => ({ text: 'Type', image: 'Place', shape: 'Shape', fill: 'Fill', draw: 'Brush', adjust: 'Adjustment' })[l.type];
   if (b.length > a.length) return b.length - a.length > 1 ? 'New Layers' : `${word(b.find((l) => !a.some((q) => q.id === l.id)))} Layer`; if (b.length < a.length) return 'Delete Layer';
   for (const l of b) { const o = a.find((q) => q.id === l.id); if (!o) return 'Open'; const k = [...new Set([...Object.keys(l), ...Object.keys(o)])].filter((q) => JSON.stringify(l[q]) !== JSON.stringify(o[q])); if (!k.length) continue; const has = (...q) => q.some((x) => k.includes(x));
-    if (has('strokes')) return 'Brush Tool'; if (has('mask')) return 'Layer Mask'; if (has('src')) return 'Crop'; if (has('text')) return 'Edit Type'; if (has('w', 'h', 'size') && l.type !== 'text') return 'Free Transform'; if (has('font', 'size', 'ls', 'lh', 'align')) return 'Character'; if (has('rot')) return 'Rotate'; if (has('x', 'y')) return 'Move'; if (has('op', 'blend')) return 'Blending Change'; if (has('hide')) return 'Layer Visibility'; if (has('lock')) return 'Lock Layer'; if (has('name')) return 'Rename Layer'; if (has('br', 'co', 'hu', 'sa', 'te', 'cl', 'bl', 'inv')) return 'Adjustment'; if (has('ol', 'olc', 'sh', 'shb', 'shd', 'sha', 'shc', 'gl', 'gls', 'glc', 'ov', 'ovc', 'grad', 'fade')) return 'Layer Style'; return 'Properties'; }
+    if (has('strokes')) return l.strokes.at(-1)?.fill ? 'Paint Bucket' : 'Brush Tool'; if (has('asset')) return 'Paint Bucket'; if (has('mask')) return 'Layer Mask'; if (has('src')) return 'Crop'; if (has('text')) return 'Edit Type'; if (has('warp', 'bend')) return 'Warp Text'; if (has('runs', 'b', 'i', 'u', 'wrap', 'caps')) return 'Character'; if (has('w', 'h', 'size') && l.type !== 'text') return 'Free Transform'; if (has('font', 'size', 'ls', 'lh', 'align')) return 'Character'; if (has('rot')) return 'Rotate'; if (has('x', 'y')) return 'Move'; if (has('op', 'blend')) return 'Blending Change'; if (has('hide')) return 'Layer Visibility'; if (has('lock')) return 'Lock Layer'; if (has('name')) return 'Rename Layer'; if (has('br', 'co', 'hu', 'sa', 'te', 'cl', 'bl', 'inv')) return 'Adjustment'; if (has('ol', 'olc', 'sh', 'shb', 'shd', 'sha', 'shc', 'gl', 'gls', 'glc', 'ov', 'ovc', 'grad', 'fade')) return 'Layer Style'; return 'Properties'; }
   return 'Layer Order';
 }
 function commit() {
@@ -33,10 +33,11 @@ function shift(d) { const s = chosen(); for (const l of d > 0 ? s.reverse() : s)
 
 /* ---------- fonts ---------- */
 const loaded = new Set();
+const fontsOf = (l) => [l.font, ...(l.runs || []).map(([, s]) => s.font).filter(Boolean)];
 async function needFonts() {
-  const want = new Set(layers.filter((l) => l.type === 'text').map((l) => l.font));
+  const want = new Set(layers.filter((l) => l.type === 'text' || l.label).flatMap((l) => (l.label ? 'montserrat' : fontsOf(l))));
   const fresh = [...want].filter((f) => FONTS[f] && !loaded.has(f)); if (!fresh.length) return;
-  await Promise.all(fresh.map((f) => document.fonts.load(`${FONTS[f][1]} 40px "${FONTS[f][0]}"`).then(() => loaded.add(f)).catch(() => {})));
+  await Promise.all(fresh.map((f) => document.fonts.load(`${FONTS[f][1]} 40px "${FONTS[f][0]}"`).then(() => loaded.add(f)).catch(() => {}))); fontTick++;
   layers.forEach((l) => l.type === 'text' && fitText(l)); if (now) now = JSON.stringify(layers); cache.clear(); redraw();
 }
 
@@ -55,27 +56,38 @@ function zoomTo(z, x, y) { const b = view.getBoundingClientRect(); x ??= b.width
 new ResizeObserver(() => (fitted ? fit() : redraw())).observe(view);
 view.addEventListener('wheel', (e) => { e.preventDefault(); const b = view.getBoundingClientRect(); if (e.ctrlKey || e.altKey || e.metaKey) zoomTo(zoom * Math.exp(-e.deltaY * .0022), e.clientX - b.left, e.clientY - b.top); else { px -= e.shiftKey ? e.deltaY : e.deltaX; py -= e.shiftKey ? 0 : e.deltaY; fitted = false; put(); } }, { passive: false });
 
+// the moving outline round a Magic Wand selection
+const edge = el('canvas', { className: 'edge' }); let edged = '', edgeOf = null, rim = null, step = 0;
+function ants() {
+  if (!area?.img) { edgeOf = null; return; } over.append(edge); const k = zoom * dpr(), w = Math.round(W * k), h = Math.round(H * k); if (w > 5000) return; if (edgeOf === area && edged === w) return; edgeOf = area; edged = w;
+  rim = canvas(w, h); const g = rim.getContext('2d'); for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) g.drawImage(area.img, x, y, w, h); g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < 3; i++) g.drawImage(area.img, 0, 0, w, h); edge.width = w; edge.height = h; march();
+}
+const stripes = (() => { const c = canvas(8, 8), g = c.getContext('2d'); for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) { g.fillStyle = (x + y) % 8 < 4 ? '#000' : '#fff'; g.fillRect(x, y, 1, 1); } return c; })();
+function march() { if (!edgeOf || !rim) return; const g = edge.getContext('2d'); g.globalCompositeOperation = 'copy'; g.fillStyle = g.createPattern(stripes, 'repeat'); g.setTransform(1, 0, 0, 1, step, 0); g.fillRect(-8, 0, edge.width + 16, edge.height); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = 'destination-in'; g.drawImage(rim, 0, 0); g.globalCompositeOperation = 'source-over'; step = (step + 1) % 8; }
+setInterval(march, 110);
 let snaps = [], tip = null;
-const sides = { text: ['nw', 'ne', 'se', 'sw'], image: ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] }, spots = { nw: [0, 0], n: [.5, 0], ne: [1, 0], e: [1, .5], se: [1, 1], s: [.5, 1], sw: [0, 1], w: [0, .5] };
+const sides = { text: ['nw', 'ne', 'e', 'se', 'sw', 'w'], image: ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] }, spots = { nw: [0, 0], n: [.5, 0], ne: [1, 0], e: [1, .5], se: [1, 1], s: [.5, 1], sw: [0, 1], w: [0, .5] };
 function marks() { // outline and handles, kept as page elements so they stay sharp
   over.replaceChildren();
   if (guides) { for (const [l, t, w, h] of [[33.33, 0, 0, 100], [66.66, 0, 0, 100], [0, 33.33, 100, 0], [0, 66.66, 100, 0]]) { const g = el('div', { className: 'guide' }); g.style.cssText = `left:${l}%;top:${t}%;width:${w}%;height:${h}%`; over.append(g); } over.append(el('div', { className: 'time', textContent: '12:34' })); }
   const painting = tool === 'brush' || tool === 'eraser', bare = !['move', 'crop', 'text', 'shape', 'arrow'].includes(tool);
   $('empty').hidden = layers.length > 1 || layers[0]?.kind !== 'solid' || tool !== 'move';
   for (const l of chosen()) {
-    if (l.type === 'adjust' || l.hide) continue; const b = el('div', { className: 'box' + (l.lock || bare ? ' dim' : '') });
+    if (l.type === 'adjust' || l.hide) continue; const b = el('div', { className: 'box' + (l.lock || bare || sel.size > 1 ? ' dim' : '') });
     b.style.cssText = `left:${(l.x - l.w / 2) * zoom}px;top:${(l.y - l.h / 2) * zoom}px;width:${l.w * zoom}px;height:${l.h * zoom}px;transform:rotate(${l.rot || 0}deg)`;
-    if (sel.size === 1 && !l.lock && !bare) {
+    if (sel.size === 1 && !l.lock && !bare && typing1 !== l.id) {
       const cur = ['ns', 'nesw', 'ew', 'nwse'];
       for (const k of sides[l.type] || sides.image) { const h = el('div', { className: 'h ' + k }); h.dataset.h = k; h.style.left = spots[k][0] * 100 + '%'; h.style.top = spots[k][1] * 100 + '%'; const a = { n: 0, ne: 45, e: 90, se: 135, s: 180, sw: 225, w: 270, nw: 315 }[k] + (l.rot || 0); h.style.cursor = cur[((Math.round(a / 45) % 4) + 4) % 4] + '-resize'; b.append(h); }
       const r = el('div', { className: 'h r', title: 'Rotate' }); r.dataset.h = 'r'; r.style.cssText = 'left:50%;top:-26px'; b.append(r);
-      if (l.type === 'text' && document.activeElement?.id === 'words') { const i = $('words').selectionEnd, k = caretAt(l, i), t = el('div', { className: 'caret' }); t.style.cssText = `left:${k.x * zoom}px;top:${k.y * zoom}px;height:${k.h * zoom}px`; b.append(t); }
     }
+    if (typing1 === l.id) { const [i, j] = range(), p = (q) => q.map(([x, y]) => `${x * zoom},${y * zoom}`).join(' '); b.insertAdjacentHTML('beforeend', `<svg class="type">${i < j ? highlight(l, i, j).map((q) => `<polygon points="${p(q)}"/>`).join('') : (() => { const { a, b: e } = caretAt(l, i); return `<polyline points="${p([a, e])}"/>`; })()}</svg>`); }
     over.append(b);
   }
+  const many = group1(); if (many && !bare) { const [x, y, u, v] = many, b = el('div', { className: 'box' }); b.style.cssText = `left:${x * zoom}px;top:${y * zoom}px;width:${(u - x) * zoom}px;height:${(v - y) * zoom}px`; for (const k of ['nw', 'ne', 'se', 'sw']) { const h = el('div', { className: 'h ' + k }); h.dataset.h = k; h.style.cssText = `left:${spots[k][0] * 100}%;top:${spots[k][1] * 100}%;cursor:${k === 'nw' || k === 'se' ? 'nwse' : 'nesw'}-resize`; b.append(h); } over.append(b); }
+  if (box1) { const b = el('div', { className: 'band' }); b.style.cssText = `left:${box1[0] * zoom}px;top:${box1[1] * zoom}px;width:${box1[2] * zoom}px;height:${box1[3] * zoom}px`; over.append(b); }
   for (const [axis, v] of snaps) { const g = el('div', { className: 'g' }); g.style.cssText = axis === 'x' ? `left:${v * zoom}px;top:0;width:1px;height:100%` : `top:${v * zoom}px;left:0;height:1px;width:100%`; over.append(g); }
-  if (tip && painting) { const size = tool === 'eraser' ? brush.e : brush.s, t = el('div', { className: 'tip' }); t.style.cssText = `left:${tip[0] * zoom}px;top:${tip[1] * zoom}px;width:${size * zoom}px;height:${size * zoom}px`; over.append(t); }
-  if (area) { const p = area.map(([x, y]) => `${x * zoom},${y * zoom}`).join(' '); over.insertAdjacentHTML('beforeend', `<svg class="ants"><polygon points="${p}"/><polygon points="${p}"/></svg>`); }
+  if (tip && painting) { const b = tipOf(), t = el('div', { className: 'tip' + (b.t === 'square' ? ' sq' : '') }), n = b.s * zoom * (b.t === 'square' ? .875 : 1); t.style.cssText = `left:${tip[0] * zoom}px;top:${tip[1] * zoom}px;width:${n}px;height:${n * b.r / 100}px;transform:translate(-50%,-50%) rotate(${b.a}deg)`; over.append(t); }
+  ants(); if (area && !area.img) { const p = area.map(([x, y]) => `${x * zoom},${y * zoom}`).join(' '); over.insertAdjacentHTML('beforeend', `<svg class="ants"><polygon points="${p}"/><polygon points="${p}"/></svg>`); }
   bar();
 }
 
@@ -92,17 +104,35 @@ function hit(x, y) { // topmost layer with something drawn near the pointer
   }
 }
 const bounds = (l) => { const a = (l.rot || 0) * Math.PI / 180, w = Math.abs(l.w * Math.cos(a)) + Math.abs(l.h * Math.sin(a)), h = Math.abs(l.w * Math.sin(a)) + Math.abs(l.h * Math.cos(a)); return [l.x - w / 2, l.y - h / 2, l.x + w / 2, l.y + h / 2]; };
-let space = false, drag = null; const touches = new Map();
+// a photo that fills the canvas counts as backdrop: click selects it, dragging over it draws a selection box
+const covers = (l) => { if (l.type !== 'image') return false; const b = bounds(l); return b[0] <= 4 && b[1] <= 4 && b[2] >= W - 4 && b[3] >= H - 4; };
+function within(l, x, y, u, v) { // does the box pass over anything drawn on this layer
+  const b = bounds(l); if (b[2] < x || b[0] > u || b[3] < y || b[1] > v) return false; if (l.type !== 'draw') return true;
+  const k = .1, c = canvas(W * k, H * k), g = c.getContext('2d', { willReadFrequently: true }); compose(c, [{ ...l, hide: false }], k, { cache: new Map() }); const X = Math.max(0, Math.floor(x * k)), Y = Math.max(0, Math.floor(y * k)), w = Math.min(c.width, Math.ceil(u * k)) - X, h = Math.min(c.height, Math.ceil(v * k)) - Y; if (w < 1 || h < 1) return false; const d = g.getImageData(X, Y, w, h).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 30) return true; return false;
+}
+function band(x, y, l, e) {
+  const had = e.shiftKey ? [...sel] : [], can = layers.filter((q) => !q.lock && !q.hide && q.type !== 'adjust' && !covers(q)); let was = '';
+  return { move(p, q) { if (!box1 && Math.hypot(p - x, q - y) * zoom < 4) return; box1 = [Math.min(x, p), Math.min(y, q), Math.abs(p - x), Math.abs(q - y)]; const ids = new Set([...had, ...can.filter((o) => within(o, box1[0], box1[1], box1[0] + box1[2], box1[1] + box1[3])).map((o) => o.id)]), key = [...ids].join(); if (key !== was) { was = key; sel = ids; list(); } },
+    up() { const moved = box1; box1 = null; if (moved) return refresh(); if (l) select(l.id, e.shiftKey); else if (!e.shiftKey) select([]); } };
+}
+const group1 = () => { const all = chosen().filter((l) => !l.lock && !l.hide && l.type !== 'adjust'); if (sel.size < 2 || !all.length) return null; const b = all.map(bounds); return [0, 1, 2, 3].map((i) => Math[i < 2 ? 'min' : 'max'](...b.map((q) => q[i]))); };
+function scaleLayer(l, o, k) { l.w = o.w * k; l.h = o.h * k; for (const q of ['size', 'sw', 'rad', 'ol', 'ls', 'wrap', 'gl', 'shb', 'shd']) if (o[q]) l[q] = o[q] * k; }
+function scaleAll(h) { // resize everything selected together, from the opposite corner
+  const g = group1(), all = chosen().filter((l) => !l.lock && l.type !== 'adjust').map((l) => [l, structuredClone(l)]), fx = h.includes('w') ? g[2] : g[0], fy = h.includes('n') ? g[3] : g[1], w = g[2] - g[0], t = g[3] - g[1];
+  return { move(x, y) { const k = Math.max(.03, (Math.abs(x - fx) * w + Math.abs(y - fy) * t) / (w * w + t * t)); for (const [l, o] of all) { scaleLayer(l, o, k); l.x = fx + (o.x - fx) * k; l.y = fy + (o.y - fy) * k; } }, done() { commit(); } };
+}
+let space = false, drag = null, typing1 = null; const touches = new Map(); // typing1: the text layer being typed in
 view.addEventListener('pointerdown', (e) => {
   if (e.target.closest('#bar,#empty button')) return;
-  touches.set(e.pointerId, e); view.setPointerCapture(e.pointerId); if (document.activeElement !== document.body && document.activeElement !== view) document.activeElement.blur(); view.focus({ preventScroll: true });
+  touches.set(e.pointerId, e); view.setPointerCapture(e.pointerId); if (typing1 && !space && e.button === 0 && touches.size === 1) { drag = typeDown(...at(e), e); return; } if (document.activeElement !== document.body && document.activeElement !== view) document.activeElement.blur(); view.focus({ preventScroll: true });
   if (touches.size === 2) { if (drag?.undo) drag.undo(); const [a, b] = [...touches.values()]; drag = { kind: 'pinch', d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: zoom }; return; }
-  const [x, y] = at(e);
+  const [x, y] = at(e); if (e.button === 2 && (tool === 'brush' || tool === 'eraser')) return brushBox(e.clientX, e.clientY);
   if (space || tool === 'hand' || e.button === 1 || e.button === 2) { drag = { kind: 'pan', x: e.clientX - px, y: e.clientY - py }; view.style.cursor = 'grabbing'; return; }
   if (TOOLS[tool].down) { const go = TOOLS[tool].down(x, y, e); if (go) drag = go; if (go !== undefined) return; }
   const h = e.target.dataset.h;
+  if (h && sel.size > 1) { drag = scaleAll(h); return; }
   if (h) { const l = one(); drag = { kind: h === 'r' ? 'rotate' : 'size', h, l, o: structuredClone(l), x, y }; return; }
-  let l = hit(x, y); if (tool === 'crop' && l?.type !== 'image') return; if (l && e.shiftKey) return select(l.id, true);
+  let l = hit(x, y); if (tool === 'move' && (!l || (covers(l) && !sel.has(l.id)))) { drag = band(x, y, l, e); return; } if (tool === 'crop' && l?.type !== 'image') return; if (l && e.shiftKey) return select(l.id, true);
   if (!l) return select([]);
   if (!sel.has(l.id)) select(l.id); if (e.altKey) duplicate(chosen(), 0);
   drag = { kind: 'move', x, y, o: chosen().filter((q) => !q.lock).map((q) => [q, q.x, q.y]), tap: l, still: true };
@@ -145,54 +175,101 @@ function resize(d, x, y, e) {
     if (sy) { const low = sy * (o.fy ? -1 : 1) > 0; t = Math.min(low ? (a.h - oy) / q : (oy + oh) / q, Math.max(12, o.h + v * sy)); Y = low ? oy : oy + oh - t * q; HH = t * q; }
     l.src = [X, Y, WW, HH];
   } else { if (!sx) w = o.w; if (!sy) t = o.h; }
-  l.w = w; l.h = t; if (l.type === 'text') { const a = l.align; l.align = 'center'; fitText(l); l.align = a; }
-  const [mx, my] = e.altKey && !cropping ? [0, 0] : turn((l.w - o.w) / 2 * sx, (l.h - o.h) / 2 * sy, o.rot || 0); l.x = o.x + mx; l.y = o.y + my;
+  l.w = w; l.h = t; if (l.type === 'text') { const a = l.align; l.align = 'center'; if (!sy) l.wrap = l.warp ? Math.max(60, o.wrap || layout(o).w) + (w - o.w) : w; else if (o.wrap) l.wrap = o.wrap * w / o.w; l.w = 0; fitText(l); l.align = a; }
+  const [mx, my] = e.altKey && !cropping ? [0, 0] : turn((l.w - o.w) / 2 * sx, (l.h - o.h) / 2 * (l.type === 'text' && !sy ? 1 : sy), o.rot || 0); l.x = o.x + mx; l.y = o.y + my;
 }
 function drop1(e) {
   touches.delete(e.pointerId); const d = drag; if (!d) return; if (d.kind === 'pinch' && touches.size) return; drag = null; snaps = []; hurry = false; view.style.cursor = '';
-  if (d.kind === 'stroke') return d.done(); if (d.done) { d.done(); return refresh(); }
+  if (d.kind === 'stroke') return d.done(); if (d.up || d.kind === 'type') { d.up?.(); return redraw(); } if (d.done) { d.done(); return refresh(); }
   if (d.kind !== 'pan' && d.kind !== 'pinch') { commit(); sync(); } redraw();
 }
 view.addEventListener('pointerup', drop1); view.addEventListener('pointercancel', drop1); view.addEventListener('pointerleave', () => { tip = null; redraw(); });
-view.addEventListener('dblclick', (e) => { const l = hit(...at(e)); if (l?.type === 'text') { select(l.id); editText(); } else if (l) styles(l); });
+view.addEventListener('mousedown', (e) => { if (typing1 && !e.target.closest('#bar')) e.preventDefault(); });
+view.addEventListener('dblclick', (e) => { if (typing1) return; const l = hit(...at(e)); if (l?.type === 'text') { select(l.id); editText(); } else if (l) styles(l); });
 
 /* ---------- drawing and erasing ---------- */
-// a copy of the layer's mask to paint on, and the way from page to mask coordinates
+// a copy of the layer's mask to paint on in page coordinates, whatever the layer's turn, flip or crop
 function openMask(l) {
-  const a = l.type === 'image' ? assets.get(l.asset) : { w: l.w, h: l.h }, old = l.mask, had = old && assets.get(old), k = Math.min(1, 1600 / Math.max(a.w, a.h)), m = had ? canvas(had.w, had.h) : canvas(a.w * k, a.h * k), g = m.getContext('2d');
+  const a = l.type === 'image' ? assets.get(l.asset) : { w: l.w, h: l.h }, old = l.mask, had = old && assets.get(old), k = Math.min(1, 2400 / Math.max(a.w, a.h)), m = had ? canvas(had.w, had.h) : canvas(a.w * k, a.h * k), g = m.getContext('2d');
   if (had) g.drawImage(had.img, 0, 0); else g.fillRect(0, 0, m.width, m.height);
-  const src = l.type === 'image' ? l.src : [0, 0, l.w, l.h], fx = m.width / a.w * src[2] / l.w, fy = m.height / a.h * src[3] / l.h;
-  return { m, g, old, k: fx, map: (x, y) => { const [u, v] = inside(l, x, y); return [src[0] * m.width / a.w + u * fx, src[1] * m.height / a.h + v * fy]; } };
+  const src = l.type === 'image' ? l.src : [0, 0, l.w, l.h], fx = m.width / a.w * src[2] / l.w, fy = m.height / a.h * src[3] / l.h, map = (x, y) => { const [u, v] = inside(l, x, y); return [src[0] * m.width / a.w + u * fx, src[1] * m.height / a.h + v * fy]; };
+  const o = map(0, 0), p = map(1, 0), q = map(0, 1); g.setTransform(p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1], ...o); return { m, g, old, k: Math.max(fx, fy) };
 }
+const setMask = (l, m) => { const id = 'm' + newId(); assets.set(id, { img: m, w: m.width, h: m.height }); l.mask = id; };
+
+/* ---------- selections: a list of points, or a page-sized picture in `img` ---------- */
+const trace = (g, a) => { g.fillStyle = '#000'; if (a.img) return g.drawImage(a.img, 0, 0, W, H); g.beginPath(); a.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...p)); g.closePath(); g.fill(); };
+const picture = (a) => { const c = canvas(W, H); if (a) trace(c.getContext('2d'), a); return c; };
+const JOIN = { add: 'source-over', cut: 'destination-out', both: 'destination-in' };
+function join(old, made, how) { if (!how || !old) return how === 'cut' || how === 'both' ? old : made; if (!made) return old; const c = picture(old), g = c.getContext('2d'); g.globalCompositeOperation = JOIN[how]; trace(g, made); return { img: c }; }
+const joining = (e) => (e.shiftKey && e.altKey ? 'both' : e.shiftKey ? 'add' : e.altKey ? 'cut' : '');
+function invert() { const c = canvas(W, H), g = c.getContext('2d'); g.fillRect(0, 0, W, H); if (area) { g.globalCompositeOperation = 'destination-out'; trace(g, area); } area = { img: c }; redraw(); }
 function maskArea(keep) { // delete the selection's inside, or keep only the inside
   const l = one(); if (!area || !l || l.type === 'adjust') return say('Select a layer first'); if (l.lock) return say('The layer is locked');
-  const { m, g, map } = openMask(l); g.globalCompositeOperation = keep ? 'destination-in' : 'destination-out'; g.beginPath(); area.forEach((p, i) => g[i ? 'lineTo' : 'moveTo'](...map(...p))); g.closePath(); g.fill();
-  const id = 'm' + newId(); assets.set(id, { img: m, w: m.width, h: m.height }); l.mask = id; area = null; commit(); refresh();
+  const { m, g } = openMask(l); g.globalCompositeOperation = keep ? 'destination-in' : 'destination-out'; trace(g, area); setMask(l, m); area = null; commit(); refresh();
 }
+
+/* ---------- Magic Wand and Magic Eraser ---------- */
+const wand = { tol: 32, near: true, all: false }; let wandAt = null;
+function similar(x, y, l) { // the pixels close in colour to the one at x, y
+  x = Math.floor(x); y = Math.floor(y); if (x < 0 || y < 0 || x >= W || y >= H) return null;
+  const page = canvas(W, H); compose(page, l ? [{ ...l, op: 1, blend: '', hide: false, ol: l.type === 'text' ? l.ol : 0, gl: 0, sh: 0, ov: 0 }] : layers, 1);
+  const g = page.getContext('2d', { willReadFrequently: true }), im = g.getImageData(0, 0, W, H), d = im.data, n = W * H, s = (y * W + x) * 4, [r, v, b, a] = d.subarray(s, s + 4), tol = wand.tol, on = new Uint8Array(n);
+  const far = (i) => { i *= 4; const q = d[i + 3]; return !q && !a ? 0 : Math.max(Math.abs(d[i] - r), Math.abs(d[i + 1] - v), Math.abs(d[i + 2] - b), Math.abs(q - a)); };
+  if (!wand.near) { for (let i = 0; i < n; i++) if (far(i) <= tol) on[i] = 255; }
+  else { const todo = [y * W + x]; while (todo.length) { let i = todo.pop(); if (on[i]) continue; const row = i - i % W; while (i > row && !on[i - 1] && far(i - 1) <= tol) i--; let up = false, low = false;
+    for (; i < row + W && !on[i] && far(i) <= tol; i++) { on[i] = 255; if (i >= W) { const q = !on[i - W] && far(i - W) <= tol; if (q && !up) todo.push(i - W); up = q; } if (i < n - W) { const q = !on[i + W] && far(i + W) <= tol; if (q && !low) todo.push(i + W); low = q; } } } }
+  const out = new Uint8Array(on); for (let i = 0; i < n; i++) if (!on[i] && ((i % W && on[i - 1]) || ((i + 1) % W && on[i + 1]) || (i >= W && on[i - W]) || (i < n - W && on[i + W]))) out[i] = Math.max(0, 255 * (1 - (far(i) - tol) / (tol + 40))); // soft edge
+  for (let i = 0; i < n; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 0; d[i * 4 + 3] = out[i]; } g.putImageData(im, 0, 0); return { img: page };
+}
+function wandLayer(x, y) { // the selected layer, or the one under the pointer if that layer has nothing there
+  let l = one(); const b = l && l.type !== 'adjust' && inside(l, x, y); if (!b || b[0] < 0 || b[1] < 0 || b[0] > l.w || b[1] > l.h) { l = hit(x, y); if (l) select(l.id); } return l;
+}
+function useWand(x, y, e) { const l = wandLayer(x, y); if (!l && !wand.all) return say('No layer selected'); const how = joining(e), old = area; area = join(old, similar(x, y, wand.all ? null : l), how); wandAt = { x, y, how, old, area }; options(); redraw(); }
+function againWand() { if (!wandAt || !area || wandAt.area !== area) return; const l = one(); if (!l && !wand.all) return; area = wandAt.area = join(wandAt.old, similar(wandAt.x, wandAt.y, wand.all ? null : l), wandAt.how); redraw(); }
+function magicErase(x, y) { const l = wandLayer(x, y); if (!l) return say('No layer selected'); if (l.lock) return say('The layer is locked'); const a = similar(x, y, wand.all ? null : l); if (!a) return; const { m, g } = openMask(l); g.globalCompositeOperation = 'destination-out'; trace(g, a); setMask(l, m); commit(); refresh(); }
+
+/* ---------- Paint Bucket ---------- */
+function region(l, x, y) { let a = x === undefined ? { img: picture(area || [[0, 0], [W, 0], [W, H], [0, H]]) } : similar(x, y, wand.all ? null : l); if (a && area && x !== undefined) { const g = a.img.getContext('2d'); g.globalCompositeOperation = 'destination-in'; trace(g, area); g.globalCompositeOperation = 'source-over'; } return a; }
+function pour(l, a, colour) { // colour the region a on layer l
+  const grown = canvas(W, H), gg = grown.getContext('2d'); for (const [x, y] of [[0, 0], [1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5], [1, 1], [-1, -1], [1, -1], [-1, 1]]) gg.drawImage(a.img, x, y); // tuck the fill under soft edges, so no seam shows
+  const flat = silhouette(grown, colour);
+  if (l?.type === 'image') {
+    const old = assets.get(l.asset), n = canvas(old.w, old.h), g = n.getContext('2d'), m = l.mask && openMask(l), src = l.src, o = (x, y) => { const [u, v] = inside(l, x, y); return [src[0] + u * src[2] / l.w, src[1] + v * src[3] / l.h]; }, z = o(0, 0), p = o(1, 0), q = o(0, 1);
+    g.drawImage(old.img, 0, 0); g.setTransform(p[0] - z[0], p[1] - z[1], q[0] - z[0], q[1] - z[1], ...z); g.drawImage(flat, 0, 0); const id = 'a' + newId(); assets.set(id, { img: n, w: n.width, h: n.height, blob: null }); l.asset = id; if (m) { trace(m.g, a); setMask(l, m.m); }
+  } else {
+    if (l?.type !== 'draw' || l.lock) { l = ready({ type: 'draw', name: 'Fill', x: W / 2, y: H / 2, w: W, h: H, strokes: [], ol: 0, olc: '#000000' }); const top = one(), at1 = top && !top.lock ? layers.indexOf(top) + 1 : layers.length; layers.splice(at1, 0, l); sel = new Set([l.id]); }
+    const n = canvas(W, H), g = n.getContext('2d'), o = (x, y) => { const [u, v] = inside(l, x, y); return [u * W / l.w, v * H / l.h]; }, z = o(0, 0), p = o(1, 0), q = o(0, 1); g.setTransform(p[0] - z[0], p[1] - z[1], q[0] - z[0], q[1] - z[1], ...z); g.drawImage(flat, 0, 0);
+    const id = 'a' + newId(); assets.set(id, { img: n, w: W, h: H, blob: null }); l.strokes.push({ fill: id });
+  }
+}
+function fillAt(x, y, colour = ink.fg) { // x left out: the whole layer or the whole selection
+  let l = x === undefined ? one() : wandLayer(x, y); l ||= layers.findLast((q) => q.type === 'fill' && ['solid', 'linear', 'radial'].includes(q.kind) && !q.hide); if (l?.type === 'adjust') return say('This layer has no pixels to fill'); if (l?.lock && l.type !== 'fill') return say('The layer is locked');
+  if (l && !area && ['text', 'shape', 'fill'].includes(l.type)) { l.c = colour; if (l.type === 'text') delete l.runs; if (l.kind === 'linear' || l.kind === 'radial') l.kind = 'solid'; }
+  else { const a = region(l, x, y); if (!a) return; pour(l, a, colour); }
+  commit(); refresh();
+}
+
+const tipOf = () => (tool === 'eraser' ? rubber : brush);
 function startStroke(x, y) {
-  let l = one();
+  let l = one(); const { s, h, t, a, r, sp, sc, js, ja } = tipOf(), made = { p: [], s, c: tool === 'brush' ? ink.fg : '#000000', h, t, a, r, sp, sc, js, ja, q: 1 + Math.floor(Math.random() * 9999) };
   if (tool === 'brush') {
     if (l?.type !== 'draw' || l.lock) l = add({ type: 'draw', name: `Layer ${layers.length}`, x: W / 2, y: H / 2, w: W, h: H, strokes: [], ol: 0, olc: '#000000' });
-    const s = { p: [], s: brush.s, c: ink.fg }, k = () => W / l.w; s.s *= k(); l.strokes.push(s);
-    const put1 = (a, b) => { const [u, v] = inside(l, a, b); s.p.push(Math.round(u * W / l.w * 10) / 10, Math.round(v * H / l.h * 10) / 10); hurry = true; redraw(); };
+    made.s *= W / l.w; made.a -= l.rot || 0; l.strokes.push(made);
+    const put1 = (u, v) => { [u, v] = inside(l, u, v); made.p.push(Math.round(u * W / l.w * 10) / 10, Math.round(v * H / l.h * 10) / 10); hurry = true; redraw(); };
     put1(x, y); drag = { kind: 'stroke', add: put1, done: () => { hurry = false; commit(); redraw(); } }; return;
   }
-  if (!l || l.type === 'adjust') { l = hit(x, y); if (!l) return say('No layer selected'); select(l.id); }
+  if (!l || l.type === 'adjust') { l = hit(x, y); if (!l) return say('No layer selected'); select(l.id); } if (l.lock) return say('The layer is locked');
   // a mask covers the whole photo (or the layer's box); see-through means erased
-const { m, g, map, k: fx, old } = openMask(l); let from = null, n = 0;
-  const id = newId(), rub = (p, q) => {
-    const [X, Y] = map(p, q), r = brush.e / 2 * fx, hard = 1 - brush.soft / 100; g.globalCompositeOperation = brush.back ? 'source-over' : 'destination-out';
-    const steps = from ? Math.max(1, Math.ceil(Math.hypot(X - from[0], Y - from[1]) / Math.max(1, r * .25))) : 1;
-    for (let i = 1; i <= steps; i++) { const cx = from ? from[0] + (X - from[0]) * i / steps : X, cy = from ? from[1] + (Y - from[1]) * i / steps : Y, f = g.createRadialGradient(cx, cy, r * hard * .98, cx, cy, r); f.addColorStop(0, '#000'); f.addColorStop(1, '#0000'); g.fillStyle = f; g.fillRect(cx - r, cy - r, r * 2, r * 2); }
-    from = [X, Y]; const name = id + n++; assets.delete(l.mask === old ? '' : l.mask); assets.set(name, { img: m, w: m.width, h: m.height }); l.mask = name; hurry = true; redraw();
-  };
+  const { m, g, k, old } = openMask(l), id = newId(), was = {}; let n = 0; g.globalCompositeOperation = rubber.back ? 'source-over' : 'destination-out';
+  const rub = (u, v) => { made.p.push(u, v); dabs(g, made, k, was); const name = id + n++; assets.delete(l.mask === old ? '' : l.mask); assets.set(name, { img: m, w: m.width, h: m.height }); l.mask = name; hurry = true; redraw(); };
   rub(x, y); drag = { kind: 'stroke', add: rub, done: () => { hurry = false; commit(); redraw(); } };
 }
 
 /* ---------- photos ---------- */
 async function addAsset(blob) {
   const url = URL.createObjectURL(blob), img = new Image(); img.src = url; try { await img.decode(); } catch (_) { URL.revokeObjectURL(url); throw new Error('Could not open that file'); }
-  let w = img.naturalWidth || 1200, h = img.naturalHeight || 1200; const vector = blob.type.includes('svg'), k = vector ? 1600 / Math.max(w, h) : Math.min(1, 3840 / Math.max(w, h));
+  let w = img.naturalWidth || 1200, h = img.naturalHeight || 1200; const vector = blob.type.includes('svg'), k = vector ? 2048 / Math.max(w, h) : Math.min(1, Math.sqrt(24e6 / (w * h)));
   const cv = canvas(w * k, h * k), g = cv.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
   const id = 'a' + newId(); assets.set(id, { img: cv, w: cv.width, h: cv.height, blob: k < 1 || vector ? null : blob }); return id;
 }
@@ -238,11 +315,14 @@ async function preview() {
   const name = el('input', { type: 'text', value: '', placeholder: 'Video title' }), box = el('div', { className: 'yt' }), t = () => name.value || 'Video title', side = el('div'); let heads = [];
   const row = () => { const h = el('h3'); heads.push(h); return el('div', { className: 'row' }, pic(168), el('div', {}, h, el('small', { textContent: 'Channel' }))); }, h1 = el('h3'); heads.push(h1); side.append(el('p', { textContent: 'Suggested' }), row(), el('p', { textContent: 'Smallest' }), (() => { const s = pic(120); s.style.width = '96px'; return s; })());
   box.append(el('div', {}, el('p', { textContent: 'Home' }), pic(480), h1, el('small', { textContent: 'Channel · 1 day ago' })), side); const set = () => heads.forEach((h) => (h.textContent = t())); name.oninput = set; set();
-  const day = el('button', { textContent: 'Light / Dark', onclick: () => box.classList.toggle('day') }); open1('YouTube Preview', name, box, el('div', { className: 'btns' }, day)); sheet.querySelector('.btns').style.marginTop = '12px';
+  const blur = field(S('v', 'Squint test', 100), { v: 0 }, () => {}), slide = blur.querySelector('input[type=range]'), squint = () => box.querySelectorAll('canvas').forEach((k) => (k.style.filter = +slide.value ? `blur(${(slide.value / 100 * k.clientWidth * .035).toFixed(2)}px)` : '')); blur.classList.add('squint'); blur.title = 'Blurs the thumbnail. If you can still tell what it is, it reads well at a glance.'; blur.addEventListener('input', () => setTimeout(squint));
+  const day = el('button', { textContent: 'Light / Dark', onclick: () => box.classList.toggle('day') }); open1('YouTube Preview', name, box, el('div', { className: 'btns' }, blur, day)); sheet.querySelector('.btns').style.marginTop = '12px';
 }
-async function pack() { const used = new Set(layers.flatMap((l) => [l.asset, l.mask, l.type === 'text' && l.font.startsWith('own:') && l.font])), files = {}; for (const id of used) { const a = assets.get(id); if (!a) continue; const b = a.blob || (a.blob = await toBlob(a.img, 'image/png')); files[id] = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); }); } return JSON.stringify({ app: 'thumbnail-maker', v: 1, layers, files }); }
+async function pack() { const used = new Set(layers.flatMap((l) => [l.asset, l.mask, ...(l.strokes || []).map((s) => s.fill), ...(l.type === 'text' ? fontsOf(l).filter((f) => f.startsWith('own:')) : [])])), files = {}; for (const id of used) { const a = assets.get(id); if (!a) continue; const b = a.blob || (a.blob = await toBlob(a.img, 'image/png')); files[id] = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); }); } return JSON.stringify({ app: 'thumbnail-maker', v: 1, layers, files }); }
 async function keepProject() { give(new Blob([await pack()], { type: 'application/json' }), title() + '.thumb'); say('Saved'); }
-const KINDS = new Set(['text', 'image', 'shape', 'fill', 'draw', 'adjust']), known = (l) => l && KINDS.has(l.type) && [l.x, l.y, l.w, l.h].every(Number.isFinite) && (l.type !== 'shape' || Object.hasOwn(SHAPES, l.kind)) && (l.type !== 'fill' || Object.hasOwn(FILLS, l.kind));
+// earlier drafts marked second-colour words with *stars*
+function upgrade(l) { if (l.type === 'text' && l.hic) { let hi = false, t = ''; const st = [], two = { c: l.hic }; for (const q of l.text) if (q === '*') hi = !hi; else { t += q; for (let i = 0; i < q.length; i++) st.push(hi ? two : PLAIN); } l.text = t; keepRuns(l, st); delete l.hic; } return true; }
+const KINDS = new Set(['text', 'image', 'shape', 'fill', 'draw', 'adjust']), known = (l) => l && upgrade(l) && KINDS.has(l.type) && [l.x, l.y, l.w, l.h].every(Number.isFinite) && (l.type !== 'shape' || Object.hasOwn(SHAPES, l.kind)) && (l.type !== 'fill' || Object.hasOwn(FILLS, l.kind));
 async function restore(id, blob) { if (id.startsWith('own:')) return useFont(id.slice(4), blob); const img = await createImageBitmap(blob); assets.set(id, { img, w: img.width, h: img.height, blob }); }
 async function openProject(f) {
   try { const d = JSON.parse(await f.text()); if (d.app !== 'thumbnail-maker' || !d.layers.every(known)) throw 0; for (const [id, u] of Object.entries(d.files)) { if (!/^data:/.test(u)) throw 0; const [head, body] = u.split(','), raw = atob(body); await restore(id, new Blob([Uint8Array.from(raw, (x) => x.charCodeAt(0))], { type: head.slice(5).split(';')[0] })); } layers = d.layers; sel = new Set(); commit(); refresh(); needFonts(); fit(); say('Opened'); } catch (e) { console.warn(e); say('Not a .thumb project file'); }
@@ -253,7 +333,7 @@ $('pickp').onchange = (e) => { const f = e.target.files[0]; e.target.value = '';
 const db = new Promise((ok) => { try { const r = indexedDB.open('thumbnail-maker', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); } catch (_) { ok(null); } });
 const store = async (what, ...a) => { const d = await db; if (!d) return; return new Promise((ok) => { try { const s = d.transaction('kv', what.startsWith('get') ? 'readonly' : 'readwrite').objectStore('kv'), r = what === 'put' ? s.put(a[1], a[0]) : s[what](...a); r.onsuccess = () => ok(r.result); r.onerror = () => ok(); } catch (_) { ok(); } }); };
 let draftTimer; const saved = new Set(); const keepDraft = () => { clearTimeout(draftTimer); draftTimer = setTimeout(async () => {
-  const used = new Set(layers.flatMap((l) => [l.asset, l.mask]).filter(Boolean)); for (const id of used) if (!saved.has(id)) { const a = assets.get(id); if (!a) continue; a.blob ||= await toBlob(a.img, 'image/png'); if (a.blob) { await store('put', id, a.blob); saved.add(id); } }
+  const used = new Set(layers.flatMap((l) => [l.asset, l.mask, ...(l.strokes || []).map((s) => s.fill)]).filter(Boolean)); for (const id of used) if (!saved.has(id)) { const a = assets.get(id); if (!a) continue; a.blob ||= await toBlob(a.img, 'image/png'); if (a.blob) { await store('put', id, a.blob); saved.add(id); } }
   await store('put', 'draft', now); for (const k of (await store('getAllKeys')) || []) if (k !== 'draft' && !k.startsWith('own:') && !used.has(k)) { await store('delete', k); saved.delete(k); }
 }, 700); };
 async function start() {

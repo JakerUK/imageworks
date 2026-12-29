@@ -1,21 +1,3 @@
-// Rooms, Places, Nature and Textures: Poly Haven (CC0). Space: NASA (public domain).
-const STOCK = [{"file": "neon", "name": "Neon tubes", "group": "Rooms"},
-  {"file": "bar", "name": "Blue bar", "group": "Rooms"},
-  {"file": "softbox", "name": "Photo studio", "group": "Rooms"},
-  {"file": "stage", "name": "Theatre curtain", "group": "Rooms"},
-  {"file": "skyline", "name": "City skyline at night", "group": "Places"},
-  {"file": "river", "name": "Night bridge", "group": "Places"},
-  {"file": "market", "name": "Old market", "group": "Places"},
-  {"file": "forest", "name": "Forest", "group": "Nature"},
-  {"file": "snow", "name": "Snowy forest", "group": "Nature"},
-  {"file": "sunset", "name": "Sunset at sea", "group": "Nature"},
-  {"file": "dawn", "name": "Pink dawn", "group": "Nature"},
-  {"file": "mountain", "name": "Mountain top", "group": "Nature"},
-  {"file": "sky", "name": "Blue sky", "group": "Nature"},
-  {"file": "earth", "name": "Earth", "group": "Space"},
-  {"file": "galaxy", "name": "Galaxy", "group": "Space"},
-  {"file": "black_painted_planks", "name": "Black planks", "group": "Textures"},
-  {"file": "concrete_wall_001", "name": "Concrete", "group": "Textures"},
-  {"file": "red_brick_03", "name": "Brick", "group": "Textures"},
-  {"file": "rusty_metal_02", "name": "Rust", "group": "Textures"}];
-window.STOCK = STOCK;
+// Photos: Poly Haven (CC0) and NASA (public domain). Emoji: Microsoft Fluent Emoji (MIT), see emoji/NOTICE.txt.
+const STOCK = { neon: 'Neon tubes', stage: 'Theatre curtain', skyline: 'City at night', sunset: 'Sunset', sky: 'Blue sky', mountain: 'Mountain top', earth: 'Earth', galaxy: 'Galaxy', concrete_wall_001: 'Concrete', black_painted_planks: 'Black planks' };
+const EMOJI = 'fire money-bag money-with-wings dollar-banknote skull face-screaming-in-fear exploding-head shushing-face thinking-face star-struck smiling-face-with-sunglasses face-with-tears-of-joy loudly-crying-face eyes brain robot rocket crown trophy hundred-points high-voltage warning locked bell alarm-clock hourglass-not-done light-bulb bullseye gem-stone chart-increasing chart-decreasing red-heart thumbs-up thumbs-down backhand-index-pointing-right prohibited collision party-popper wrapped-gift'.split(' ');
