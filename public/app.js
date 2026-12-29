@@ -34,7 +34,14 @@ function refresh() { redraw(); list(); props(); options(); }
 function select(ids, add) { if (!add) sel = new Set(); for (const i of [].concat(ids)) if (add && sel.has(i)) sel.delete(i); else sel.add(i); refresh(); }
 function add(l) { ready(l); const top = one(); const at = top && !top.lock ? layers.indexOf(top) + 1 : layers.length; if (top?.in && at < layers.length) l.in = top.in; layers.splice(at, 0, l); tidy(); commit(); select(l.id); return l; }
 function remove() { const gone = picked(); if (!gone.length) return; layers = layers.filter((l) => !gone.includes(l)); sel = new Set(); commit(); refresh(); }
-function duplicate(from = chosen(), by = 40) { const made = from.map((l) => { const n = structuredClone(l); n.id = newId(); if (n.type !== 'fill') { n.x += by; n.y += by; } n.lock = false; return n; }); if (!made.length) return; made.forEach((n, i) => { const q = layers.indexOf(from[i]); if (n.in && !find(n.in)) delete n.in; layers.splice(q < 0 ? layers.length : q + 1, 0, n); }); tidy(); commit(); select(made.map((l) => l.id)); }
+function duplicate(from = chosen(), by = 40) { // a selected folder is copied as a folder of its own, above the first
+  const dirs = layers.filter((g) => g.type === 'group' && sel.has(g.id)), ids = new Map(dirs.map((g) => [g.id, newId()]));
+  const copy = (l) => { const n = structuredClone(l); n.id = newId(); if (n.type !== 'fill') { n.x += by; n.y += by; } n.lock = false; return n; };
+  const loose = from.filter((l) => !ids.has(l.in)), made = loose.map(copy); if (!made.length && !dirs.length) return;
+  made.forEach((n, i) => { const q = layers.indexOf(loose[i]); if (n.in && !find(n.in)) delete n.in; layers.splice(q < 0 ? layers.length : q + 1, 0, n); });
+  for (const g of dirs) layers.splice(layers.indexOf(g) + 1, 0, ...layers.filter((l) => l.in === g.id).map((l) => Object.assign(copy(l), { in: ids.get(g.id) })), { ...structuredClone(g), id: ids.get(g.id) });
+  tidy(); commit(); select([...ids.values(), ...made.map((l) => l.id)]);
+}
 function shift(d) { const s = chosen(); for (const l of d > 0 ? s.reverse() : s) { const i = layers.indexOf(l), j = i + d; if (j < 0 || j >= layers.length || sel.has(layers[j].id)) continue; layers.splice(i, 1); layers.splice(j, 0, l); } tidy(); commit(); refresh(); }
 
 /* ---------- fonts ---------- */
