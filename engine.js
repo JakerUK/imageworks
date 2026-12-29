@@ -1,6 +1,7 @@
-// Draws a thumbnail. A picture is a list of layers in a 1920 x 1080 space; every layer becomes a cached
+// Draws a thumbnail. A picture is a list of layers in a W x H space; every layer becomes a cached
 // "sprite" (its pixels plus outline, shadow and glow), so moving things only re-stacks finished sprites.
-const W = 1920, H = 1080;
+let W = 1920, H = 1080; const setSize = (w, h) => { W = Math.round(w); H = Math.round(h); };
+const own = (l) => [l.W || 1920, l.H || 1080]; // the space a painted layer's strokes live in
 const FONTS = { montserrat: ['Montserrat', 800], anton: ['Anton', 400], bebas: ['Bebas Neue', 400], archivo: ['Archivo Black', 400], oswald: ['Oswald', 700], poppins: ['Poppins', 800], spartan: ['League Spartan', 800], geist: ['Geist Bold', 700], marker: ['Permanent Marker', 400] };
 const BLENDS = [['source-over', 'Normal'], ['multiply', 'Multiply'], ['darken', 'Darken'], ['color-burn', 'Colour burn'], ['screen', 'Screen'], ['lighten', 'Lighten'], ['color-dodge', 'Colour dodge'], ['lighter', 'Add'], ['overlay', 'Overlay'], ['soft-light', 'Soft light'], ['hard-light', 'Hard light'], ['difference', 'Difference'], ['exclusion', 'Exclusion'], ['hue', 'Hue'], ['saturation', 'Saturation'], ['color', 'Colour'], ['luminosity', 'Luminosity']];
 const assets = new Map(); // id -> { img, w, h, blob }
@@ -21,24 +22,37 @@ function blurred(src, r) {
 }
 // light, contrast, hue, saturation, warmth, invert and punch (local contrast) in one pass
 function graded(src, l, scale) {
-  const { br = 0, co = 0, sa = 0, te = 0, cl = 0, bl = 0, hu = 0, inv = false } = l;
-  if (br || co || sa || te || cl || hu || inv) {
+  const { br = 0, co = 0, sa = 0, te = 0, ti = 0, vi = 0, cl = 0, bl = 0, hu = 0, inv = false, lb = 0, lw = 255, lg = 1, cv } = l, lev = lb || lw < 255 || lg !== 1;
+  if (br || co || sa || te || ti || vi || cl || hu || inv || lev || cv) {
     const g = src.getContext('2d'), im = g.getImageData(0, 0, src.width, src.height), d = im.data;
     const soft = cl ? blurred(src, 14 * scale).getContext('2d').getImageData(0, 0, src.width, src.height).data : null;
     const k = co < 0 ? 1 + co / 130 : 1 + co / 60, gain = 2 ** (br / 60), s = 1 + sa / 100, warm = te * .45, punch = cl / 90;
-    const lut = new Float32Array(256); for (let i = 0; i < 256; i++) lut[i] = ((inv ? 255 - i : i) * gain - 128) * k + 128;
+    const lut = new Float32Array(256); const bend = cv && curve(cv); for (let i = 0; i < 256; i++) { let q = inv ? 255 - i : i; if (lev) q = 255 * Math.max(0, Math.min(1, (q - lb) / Math.max(1, lw - lb))) ** (1 / lg); if (bend) q = bend[Math.round(q)]; lut[i] = (q * gain - 128) * k + 128; }
+    const tint = ti * .4;
     const a = hu * Math.PI / 180, p = Math.cos(a) + (1 - Math.cos(a)) / 3, m = (1 - Math.cos(a)) / 3 - Math.sin(a) / Math.sqrt(3), n = (1 - Math.cos(a)) / 3 + Math.sin(a) / Math.sqrt(3);
     for (let i = 0; i < d.length; i += 4) {
       if (!d[i + 3]) continue;
-      let r = lut[d[i]] + warm, v = lut[d[i + 1]], b = lut[d[i + 2]] - warm;
+      let r = lut[d[i]] + warm, v = lut[d[i + 1]] - tint, b = lut[d[i + 2]] - warm;
       if (soft && soft[i + 3] > 8) { const e = (d[i] + d[i + 1] + d[i + 2] - soft[i] - soft[i + 1] - soft[i + 2]) / 3 * punch; r += e; v += e; b += e; }
       if (hu) { const x = r, y = v, z = b; r = x * p + y * m + z * n; v = x * n + y * p + z * m; b = x * m + y * n + z * p; }
       const y = .3 * r + .59 * v + .11 * b;
-      d[i] = y + (r - y) * s; d[i + 1] = y + (v - y) * s; d[i + 2] = y + (b - y) * s;
+      const z = vi ? s * (1 + vi / 100 * (1 - Math.min(1, (Math.max(r, v, b) - Math.min(r, v, b)) / 160))) : s; d[i] = y + (r - y) * z; d[i + 1] = y + (v - y) * z; d[i + 2] = y + (b - y) * z;
     }
     g.putImageData(im, 0, 0);
   }
-  return bl ? blurred(src, bl * scale) : src;
+  if (l.pix) { const n = Math.max(1, l.pix * scale), t = canvas(src.width / n, src.height / n), q = canvas(src.width, src.height), g = q.getContext('2d'); t.getContext('2d').drawImage(src, 0, 0, t.width, t.height); g.imageSmoothingEnabled = false; g.drawImage(t, 0, 0, q.width, q.height); src = q; }
+  if (bl) src = blurred(src, bl * scale);
+  if (l.mb) src = smear(src, 24, (g, t) => { const a = (l.mba || 0) * Math.PI / 180, d = l.mb * scale * t; g.translate(Math.cos(a) * d, Math.sin(a) * d); });
+  if (l.zb) src = smear(src, 24, (g, t) => { const z = 1 + l.zb / 200 * (t + .5); g.translate(src.width / 2, src.height / 2); g.scale(z, z); g.translate(-src.width / 2, -src.height / 2); });
+  if (l.shp || l.noi) { const g = src.getContext('2d', { willReadFrequently: true }), im = g.getImageData(0, 0, src.width, src.height), d = im.data, f = l.shp ? blurred(src, Math.max(.6, 1.4 * scale)).getContext('2d').getImageData(0, 0, src.width, src.height).data : null, k = (l.shp || 0) / 50, n = (l.noi || 0) * 1.2, rnd = rand(3); for (let i = 0; i < d.length; i += 4) { if (!d[i + 3]) continue; const q = n ? (rnd() - .5) * n : 0; for (let j = i; j < i + 3; j++) d[j] = d[j] + (f && f[i + 3] > 8 ? (d[j] - f[j]) * k : 0) + q; } g.putImageData(im, 0, 0); }
+  return src;
+}
+const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi'];
+function smear(src, n, move) { const out = canvas(src.width, src.height), g = out.getContext('2d'); for (let i = 0; i < n; i++) { g.save(); g.globalAlpha = 1 / (i + 1); move(g, i / (n - 1) - .5); g.drawImage(src, 0, 0); g.restore(); } return out; }
+function curve(p) { // smooth line through the points, as 256 values
+  const n = p.length, out = new Float32Array(256), h = [], m = [], t = []; for (let i = 0; i < n - 1; i++) { h[i] = Math.max(1, p[i + 1][0] - p[i][0]); m[i] = (p[i + 1][1] - p[i][1]) / h[i]; } t[0] = m[0]; t[n - 1] = m[n - 2]; for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : 2 / (1 / m[i - 1] + 1 / m[i]);
+  for (let x = 0; x < 256; x++) { if (x <= p[0][0]) { out[x] = p[0][1]; continue; } if (x >= p[n - 1][0]) { out[x] = p[n - 1][1]; continue; } let i = 0; while (x > p[i + 1][0]) i++; const s = (x - p[i][0]) / h[i], s2 = s * s, s3 = s2 * s; out[x] = Math.max(0, Math.min(255, (2 * s3 - 3 * s2 + 1) * p[i][1] + (s3 - 2 * s2 + s) * h[i] * t[i] + (3 * s2 - 2 * s3) * p[i + 1][1] + (s3 - s2) * h[i] * t[i + 1])); }
+  return out;
 }
 function silhouette(src, colour) {
   const c = canvas(src.width, src.height), g = c.getContext('2d');
@@ -186,7 +200,7 @@ function paint(g, l) {
   if (l.type === 'text') paintText(g, l);
   else if (l.type === 'fill') FILLS[l.kind][1](g, l);
   else if (l.type === 'shape') { const s = SHAPES[l.kind]; g.fillStyle = g.strokeStyle = l.c; if (l.grad && s[4] !== 'line') { const f = g.createLinearGradient(0, 0, 0, l.h); f.addColorStop(0, l.c); f.addColorStop(1, l.gradc); g.fillStyle = f; } g.lineWidth = l.sw || 1; s[1](g, l); }
-  else if (l.type === 'draw') { g.save(); g.scale(l.w / W, l.h / H); paintStrokes(g, l, g.getTransform().a); g.restore(); }
+  else if (l.type === 'draw') { g.save(); g.scale(l.w / own(l)[0], l.h / own(l)[1]); paintStrokes(g, l, g.getTransform().a); g.restore(); }
   else if (l.type === 'image') {
     const a = assets.get(l.asset); if (!a) return;
     g.save(); g.beginPath(); g.roundRect(0, 0, l.w, l.h, Math.min(l.rad || 0, l.w / 2, l.h / 2)); if (l.rad) g.clip();
@@ -219,7 +233,8 @@ function dabs(g, s, k, was = {}) {
   for (; was.i < p.length; was.i += 2) { const i = was.i, x = p[i - 2], y = p[i - 1], u = p[i] - x, v = p[i + 1] - y, n = Math.hypot(u, v); let d = was.left; for (; d <= n; d += step) dab(x + u * d / n, y + v * d / n); was.left = d - n; }
   return was;
 }
-const plain = (s) => (s.t || 'round') === 'round' && (s.h ?? 100) >= 100 && (s.r ?? 100) >= 100 && (s.sp ?? 25) <= 25 && !s.sc && !s.js;
+const plain = (s) => (s.t || 'round') === 'round' && (s.h ?? 100) >= 100 && (s.r ?? 100) >= 100 && (s.sp ?? 25) <= 25 && !s.sc && !s.js && !apart(s);
+const apart = (s) => (s.o ?? 100) < 100 || !!s.clip; // strokes that are see-through or kept inside a selection are painted on their own first
 function stroke(g, s, k) {
   if (!plain(s)) return dabs(g, s, k);
   const p = s.p; g.lineCap = g.lineJoin = 'round'; g.lineWidth = s.s; g.strokeStyle = s.c; g.beginPath(); g.moveTo(p[0], p[1]);
@@ -230,28 +245,36 @@ function stroke(g, s, k) {
 // finished strokes stay painted on one canvas, so a long drawing costs no more than its newest stroke
 const baked = new WeakMap();
 function paintStrokes(g, l, k) {
-  const all = l.strokes; k = Math.min(2.5, k); let b = baked.get(all);
-  if (!b || k > b.k * 1.001 || k < b.k * .4 || b.n > all.length) { const K = b && k > b.k && k < b.k * 1.25 ? Math.min(2.5, k * 1.25) : k; b = { k: K, n: 0, c: canvas(W * K, H * K) }; b.g = b.c.getContext('2d'); b.g.scale(K, K); baked.set(all, b); }
-  for (; b.n < all.length; b.n++, b.was = null) { const s = all[b.n], last = b.n === all.length - 1; if (s.fill) { const a = assets.get(s.fill); if (a) b.g.drawImage(a.img, 0, 0, W, H); } else if (plain(s)) { if (last) break; stroke(b.g, s, b.k); } else { b.was = dabs(b.g, s, b.k, b.was || {}); if (last) break; } }
-  g.drawImage(b.c, 0, 0, W, H); const s = all[all.length - 1]; if (s && !s.fill && plain(s)) stroke(g, s, k);
+  const all = l.strokes, [lw, lh] = own(l), most = Math.min(2.5, Math.sqrt(16e6 / (lw * lh))); k = Math.min(most, k); let b = baked.get(all);
+  if (!b || k > b.k * 1.001 || k < b.k * .4 || b.n > all.length) { const K = b && k > b.k && k < b.k * 1.25 ? Math.min(most, k * 1.25) : k; b = { k: K, n: 0, c: canvas(lw * K, lh * K) }; b.g = b.c.getContext('2d'); b.g.scale(K, K); baked.set(all, b); }
+  const show = (q, s) => { let t = b.t; const a = s.clip && assets.get(s.clip); if (a) { t = b.u ||= canvas(b.c.width, b.c.height); const z = t.getContext('2d'); z.setTransform(1, 0, 0, 1, 0, 0); z.globalCompositeOperation = 'copy'; z.drawImage(b.t, 0, 0); z.globalCompositeOperation = 'destination-in'; z.scale(b.k, b.k); z.drawImage(a.img, s.X || 0, s.Y || 0, s.W || lw, s.H || lh); } q.save(); q.globalAlpha *= (s.o ?? 100) / 100; q.drawImage(t, 0, 0, lw, lh); q.restore(); };
+  for (; b.n < all.length; b.n++, b.was = b.t = null) {
+    const s = all[b.n], last = b.n === all.length - 1; if (s.fill) { const a = assets.get(s.fill); if (a) b.g.drawImage(a.img, s.X || 0, s.Y || 0, s.W || lw, s.H || lh); }
+    else if (apart(s)) { if (!b.t) { b.t = canvas(b.c.width, b.c.height); b.tg = b.t.getContext('2d'); b.tg.scale(b.k, b.k); } b.was = dabs(b.tg, s, b.k, b.was || {}); if (last) break; show(b.g, s); }
+    else if (plain(s)) { if (last) break; stroke(b.g, s, b.k); } else { b.was = dabs(b.g, s, b.k, b.was || {}); if (last) break; }
+  }
+  g.drawImage(b.c, 0, 0, lw, lh); const s = all[all.length - 1]; if (s && !s.fill) { if (apart(s)) show(g, s); else if (plain(s)) stroke(g, s, k); }
 }
-const FREE = new Set(['x', 'y', 'rot', 'op', 'blend', 'name', 'hide', 'lock', 'fx', 'fy', 'id']);
+const FREE = new Set(['x', 'y', 'rot', 'op', 'blend', 'name', 'hide', 'lock', 'fx', 'fy', 'id', 'in', 'clip', 'shut']);
 function sprite(l, scale, cache) {
   const key = JSON.stringify(l, (k, v) => (FREE.has(k) ? undefined : v)) + scale + '/' + fontTick, had = cache?.get(l.id); if (had?.key === key) return had;
   const line = l.type === 'shape' ? (l.sw || 0) * 2 + 30 : l.type === 'text' ? l.size * .3 : 0;
-  const pad = Math.ceil((l.ol || 0) + (l.bl || 0) * 3 + line + Math.max((l.gl || 0) * 2.2, l.sh ? (l.shb || 0) * 1.6 + (l.shd || 0) : 0)) + (l.type === 'fill' ? 0 : 2);
+  const pad = Math.ceil((l.ol || 0) + (l.type === 'image' ? 0 : (l.bl || 0) * 3) + (l.mb || 0) / 2 + line + Math.max((l.gl || 0) * 2.2, l.sh ? (l.shb || 0) * 1.6 + (l.shd || 0) : 0)) + (l.type === 'fill' ? 0 : 2);
   const w = (l.w + pad * 2) * scale, h = (l.h + pad * 2) * scale;
   let base = canvas(w, h), g = base.getContext('2d');
   g.scale(scale, scale); g.translate(pad, pad); paint(g, l);
-  const m = l.mask && assets.get(l.mask);
+  const m = l.mask && !l.nomask && assets.get(l.mask);
   if (m) {
     g.globalCompositeOperation = 'destination-in'; g.imageSmoothingQuality = 'high';
     const a = l.type === 'image' && assets.get(l.asset);
     if (a) { const kx = m.w / a.w, ky = m.h / a.h; g.drawImage(m.img, l.src[0] * kx, l.src[1] * ky, l.src[2] * kx, l.src[3] * ky, 0, 0, l.w, l.h); } else g.drawImage(m.img, 0, 0, l.w, l.h);
     g.globalCompositeOperation = 'source-over';
   }
-  if (l.type === 'image' && l.asset) { const soft = graded(base, l, scale); if (soft !== base && !m) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
+  if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && l.bl && !l.mb && !l.zb && !l.pix) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
   if (l.ov) { const q = base.getContext('2d'); q.setTransform(1, 0, 0, 1, 0, 0); q.globalCompositeOperation = 'source-atop'; q.globalAlpha = l.ov / 100; q.fillStyle = l.ovc; q.fillRect(0, 0, w, h); q.globalAlpha = 1; q.globalCompositeOperation = 'source-over'; }
+  if (l.go) { const q = base.getContext('2d'), a = (l.goa ?? 90) * Math.PI / 180, x = Math.cos(a) * l.w / 2, y = Math.sin(a) * l.h / 2; q.setTransform(scale, 0, 0, scale, pad * scale, pad * scale); const f = q.createLinearGradient(l.w / 2 - x, l.h / 2 - y, l.w / 2 + x, l.h / 2 + y); f.addColorStop(0, l.goc); f.addColorStop(1, l.goc2); q.globalCompositeOperation = 'source-atop'; q.globalAlpha = l.go / 100; q.fillStyle = f; q.fillRect(-pad, -pad, l.w + pad * 2, l.h + pad * 2); q.globalAlpha = 1; q.globalCompositeOperation = 'source-over'; }
+  for (const [amt, size, far, ang, colour] of [[l.is, l.isb, l.isd, l.isa, l.isc], [l.ig, l.igb, 0, 0, l.igc]]) if (amt) { // light or shade falling inwards from the edge
+    const e = Math.ceil(((size || 0) * 2 + (far || 0)) * scale) + 2, t = canvas(w + e * 2, h + e * 2), q = t.getContext('2d'); q.fillStyle = colour; q.fillRect(0, 0, t.width, t.height); q.globalCompositeOperation = 'destination-out'; q.drawImage(base, e, e); const b = base.getContext('2d'), a = (ang ?? 90) * Math.PI / 180; b.setTransform(1, 0, 0, 1, 0, 0); b.globalCompositeOperation = 'source-atop'; b.globalAlpha = amt / 100; b.drawImage(blurred(t, (size || 0) * scale * .5), Math.cos(a) * (far || 0) * scale - e, Math.sin(a) * (far || 0) * scale - e); b.globalAlpha = 1; b.globalCompositeOperation = 'source-over'; }
   if (l.ol && l.type !== 'text') {
     const s = silhouette(base, l.olc), o = canvas(w, h), q = o.getContext('2d'), n = Math.min(64, 16 + l.ol * scale);
     for (const k of [1, .55]) for (let i = 0; i < n; i++) q.drawImage(s, Math.cos(i / n * TAU) * l.ol * scale * k, Math.sin(i / n * TAU) * l.ol * scale * k);
@@ -270,16 +293,25 @@ function place(g, l, scale) { g.setTransform(scale, 0, 0, scale, l.x * scale, l.
 function compose(c, layers, scale, { cache } = {}) {
   const g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = 'source-over'; g.clearRect(0, 0, c.width, c.height);
   g.imageSmoothingQuality = 'high';
-  for (const l of layers) {
-    if (l.hide) continue;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = l.op ?? 1; g.globalCompositeOperation = l.blend || 'source-over';
-    if (l.type === 'adjust') { const t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); g.globalCompositeOperation = 'source-over'; g.drawImage(graded(t, l, scale), 0, 0); continue; }
+  const folder = new Map(layers.filter((l) => l.type === 'group').map((l) => [l.id, l])), gone = (l) => l.hide || folder.get(l.in)?.hide, clear = (l) => (l.op ?? 1) * (folder.get(l.in)?.op ?? 1);
+  const put1 = (g, c, l, op, blend) => {
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = op; g.globalCompositeOperation = blend || 'source-over';
+    if (l.type === 'adjust') { let t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); t = graded(t, l, scale); const m = l.mask && !l.nomask && assets.get(l.mask); if (m) { const q = t.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } g.drawImage(t, 0, 0); return; }
     const s = sprite(l, scale, cache); place(g, l, scale); g.drawImage(s.c, -l.w / 2 - s.pad, -l.h / 2 - s.pad, s.c.width / scale, s.c.height / scale);
+  };
+  for (let i = 0; i < layers.length; i++) {
+    const l = layers[i], tops = []; if (l.type === 'group') continue; while (layers[i + 1]?.clip && layers[i + 1].type !== 'group' && l.type !== 'adjust') tops.push(layers[++i]); if (gone(l)) continue; const live = tops.filter((q) => !gone(q));
+    if (!live.length) { put1(g, c, l, clear(l), l.blend); continue; }
+    let t = canvas(c.width, c.height); put1(t.getContext('2d'), t, l, 1); // layers clipped to this one only show where it does
+    for (const q of live) { const n = canvas(c.width, c.height), z = n.getContext('2d'); z.imageSmoothingQuality = 'high'; z.drawImage(t, 0, 0); put1(z, n, q, clear(q), q.blend); z.setTransform(1, 0, 0, 1, 0, 0); z.globalAlpha = 1; z.globalCompositeOperation = 'destination-in'; z.drawImage(t, 0, 0); t = n; }
+    g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = clear(l); g.globalCompositeOperation = l.blend || 'source-over'; g.drawImage(t, 0, 0);
   }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
 }
 
 /* ---------- new layers ---------- */
 const fill = (kind, o = {}) => ({ type: 'fill', name: FILLS[kind][0], x: W / 2, y: H / 2, w: W, h: H, sz: 50, amt: 50, ang: 0, c: '#ffffff', c2: '#000000', ...FILLS[kind][2], kind, lock: true, ...o });
 const text = (t, x, y, size, o = {}) => ({ type: 'text', name: t || 'Text', text: t, x, y, size, font: 'montserrat', c: '#111111', c2: '#8e8e93', boxc: '#111111', align: 'left', lh: 1.02, ls: 0, caps: false, ol: 0, olc: '#000000', ...o });
 const shape = (kind, x, y, o = {}) => { const s = SHAPES[kind]; return { type: 'shape', kind, name: s[0], x, y, w: s[2], h: s[3], c: s[5] || '#111111', c2: '#ffffff', gradc: '#8e8e93', sw: s[4] === 'line' ? s[6] || 24 : 0, ol: 0, olc: '#000000', ...(LABELS[kind] ? { label: LABELS[kind] } : {}), ...(DARK[kind] ? { c2: '#111111' } : {}), ...o }; };
+const drawing = (name, o = {}) => ({ type: 'draw', name, x: W / 2, y: H / 2, w: W, h: H, W, H, strokes: [], ol: 0, olc: '#000000', ...o });
 const DARK = { banner: 1, bubble: 1, search: 1, cursor: 1 };
