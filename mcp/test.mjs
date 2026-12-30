@@ -38,6 +38,13 @@ assert.ok(statSync(saved.saved.psd).size > 1e5 && statSync(saved.saved.png).size
 assert.match(await call('save', { folder: out, name: 'test' }, true), /already exists/);
 const again = await call('open_file', { file: saved.saved.psd });
 assert.equal(again.layersBottomToTop.filter((l) => l.type === 'text').length, 2, 'text is still text after reopening');
+// blend modes and blur, kept through the PSD
+const glow = await call('add_layers', { layers: [{ kind: 'shape', shape: 'ellipse', color: '#b57aff', width: 500, height: 500, blend: 'screen', blur: 40 }] });
+const soft = await call('save', { folder: out, name: 'soft' });
+const back = (await call('open_file', { file: soft.saved.psd })).layersBottomToTop.at(-1);
+assert.deepEqual([back.blend, back.blur], ['screen', 40], 'blend and blur survive the PSD');
+const off = await call('update_layers', { layers: [{ id: back.id, blur: 0 }] });
+assert.equal(off.layersBottomToTop.at(-1).blur, undefined);
 // background removal on a picture
 await call('new_design', { name: 'cut' });
 const cut = await call('add_layers', { layers: [{ kind: 'image', file: stock, cutout: true }] });
