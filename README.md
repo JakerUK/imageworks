@@ -4,6 +4,10 @@ A free online photo editor that works like Photoshop: https://imageworks.jakeral
 
 It runs entirely in your browser, with no server and no account. Your work is saved on your own computer.
 
+## Use it from your AI
+
+The [MCP server](mcp/README.md) lets your own AI make pictures here and save them as PSD and PNG.
+
 ## Run it
 
 ```
