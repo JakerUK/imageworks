@@ -28,10 +28,11 @@ window.mcp = (() => {
     if (q.name !== undefined) l.name = q.name.slice(0, 60);
     const set = (from, to, l1 = l) => { if (q[from] !== undefined) l1[to] = q[from]; };
     set('opacity', 'op'); set('hidden', 'hide'); set('clip', 'clip'); set('rotate', 'rot'); set('flip', 'fx'); set('outline', 'ol'); set('outlineColor', 'olc');
+    if (q.blur !== undefined) { if (q.blur) l.bl = q.blur; else if (l.bl) { l.off = { ...l.off, bl: l.bl }; l.bl = 0; } }
     if (q.blend !== undefined) { must(BLENDS.some(([b]) => b === q.blend), `No blend mode called ${q.blend}`); l.blend = q.blend === 'source-over' ? undefined : q.blend; }
     if (q.shadow) { const s = q.shadow; Object.assign(l, { sh: s.opacity ?? 60, shb: s.blur ?? 20, shd: s.distance ?? 14, sha: s.angle ?? 90, shc: s.color ?? '#000000' }); }
     if (q.glow) Object.assign(l, { gl: q.glow.size ?? 20, gls: q.glow.strength ?? 80, glc: q.glow.color ?? '#ffffff' });
-    if (q.adjust) for (const [from, to] of [['brightness', 'br'], ['contrast', 'co'], ['saturation', 'sa'], ['warmth', 'te'], ['vibrance', 'vi'], ['blur', 'bl']]) if (q.adjust[from] !== undefined) l[to] = q.adjust[from];
+    if (q.adjust) for (const [from, to] of [['brightness', 'br'], ['contrast', 'co'], ['saturation', 'sa'], ['warmth', 'te'], ['vibrance', 'vi']]) if (q.adjust[from] !== undefined) l[to] = q.adjust[from];
     if (l.type === 'text') {
       if (q.text !== undefined) { if (q.text !== l.text) delete l.runs; l.text = q.text; if (q.name === undefined) l.name = q.text.replace(/\s+/g, ' ').slice(0, 60); }
       if (q.font !== undefined) { must(FONTS[q.font], `No font called ${q.font}`); l.font = q.font; }
@@ -56,11 +57,16 @@ window.mcp = (() => {
   }
 
   const settle = async () => { await needFonts(); layers.forEach((l) => l.type === 'text' && fitText(l)); commit(); refresh(); };
-  const describe = () => ({ width: W, height: H, layersBottomToTop: layers.map((l) => ({ id: l.id, type: l.type, name: l.name, ...(l.type === 'group' ? {} : { box: bounds(l).map(Math.round) }), ...(l.type === 'text' ? { text: l.text, font: l.font, size: Math.round(l.size) } : {}), ...(l.hide ? { hidden: true } : {}), ...(l.mask ? { masked: true } : {}), ...(l.in ? { folder: l.in } : {}) })) });
+  const describe = () => ({ width: W, height: H, layersBottomToTop: layers.map((l) => ({ id: l.id, type: l.type, name: l.name, ...(l.type === 'group' ? {} : { box: bounds(l).map(Math.round) }), ...(l.type === 'text' ? { text: l.text, font: l.font, size: Math.round(l.size) } : {}), ...(l.hide ? { hidden: true } : {}), ...(l.blend ? { blend: l.blend } : {}), ...(l.bl ? { blur: l.bl } : {}), ...(l.op < 1 ? { opacity: l.op } : {}), ...(l.mask ? { masked: true } : {}), ...(l.in ? { folder: l.in } : {}) })) });
   const picture = (max, type) => { const k = Math.min(1, max / Math.max(W, H)), cv = canvas(W * k, H * k); compose(cv, layers, k); return cv.toDataURL(type, .85).split(',')[1]; };
 
   return {
-    options: () => ({ fonts: Object.fromEntries(Object.entries(FONTS).map(([k, v]) => [k, v[0]])), shapes: Object.keys(SHAPES), fills: Object.keys(FILLS), stockPhotos: STOCK, emoji: EMOJI, blendModes: BLENDS.map(([b]) => b) }),
+    options: () => ({ fonts: Object.fromEntries(Object.entries(FONTS).map(([k, v]) => [k, v[0]])), shapes: Object.keys(SHAPES), fills: Object.keys(FILLS), stockPhotos: STOCK, emoji: EMOJI, blendModes: BLENDS.map(([b]) => b), usingBlendModes: {
+      screen: 'glows, light rays, sparks, flames on black', lighter: 'Add: the hottest core of a glow', 'color-dodge': 'intense hits of light on what is underneath',
+      multiply: 'shadows, and colouring a light or grey picture', darken: 'keeps only what is darker', 'color-burn': 'deep, rich shadows',
+      overlay: 'punchy contrast and colour grading, vignettes', 'soft-light': 'gentle grading and texture', 'hard-light': 'harsh, strong grading',
+      color: 'recolour while keeping light and shade', hue: 'shift hue only', saturation: 'a grey layer clipped above removes colour', luminosity: 'take light and shade, keep the colour below',
+      difference: 'inverted, glitchy looks', exclusion: 'a softer difference', 'source-over': 'Normal', lighten: 'keeps only what is lighter' } }),
     async newDesign({ width, height, name }) { await begun; newDoc({ name, W: width, H: height, layers: [] }); leaveHome(); open = true; return describe(); },
     async openFile({ data, mime, fileName }) {
       await begun; const before = docs[di], f = new File([bytes(data)], fileName, { type: mime });
