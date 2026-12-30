@@ -52,7 +52,7 @@ const tool = (name, description, inputSchema, fn) => server.registerTool(name, {
 
 const num = z.number().optional(), str = z.string().optional(), yes = z.boolean().optional();
 const props = {
-  name: str, x: num.describe('centre, in pixels from the left'), y: num.describe('centre, in pixels from the top'), width: num, height: num, rotate: num.describe('degrees clockwise'), flip: yes, opacity: z.number().min(0).max(1).optional(), hidden: yes, blend: str,
+  name: str, x: num.describe('centre, in pixels from the left'), y: num.describe('centre, in pixels from the top'), width: num, height: num, rotate: num.describe('degrees clockwise'), flip: yes, opacity: z.number().min(0).max(1).optional(), hidden: yes, blend: str, clip: yes.describe('show only where the layer below has pixels. To colour a cut-out photo, clip a grey rect with blend saturation above it, then a coloured rect with blend multiply'),
   color: str.describe('#rrggbb'), color2: str, text: str, size: num.describe('text height in pixels'), font: str, align: z.enum(['left', 'center', 'right']).optional(), maxWidth: num.describe('wraps text at this width'), lineHeight: num, letterSpacing: num, caps: yes, italic: yes, boxColor: str.describe('a box behind the text; empty removes it'),
   highlights: z.array(z.object({ words: z.string(), color: str, scale: num, font: str })).optional().describe('style particular words inside a text layer'),
   outline: num.describe('outline width in pixels'), outlineColor: str,

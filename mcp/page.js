@@ -27,7 +27,7 @@ window.mcp = (() => {
   async function apply(l, q) {
     if (q.name !== undefined) l.name = q.name.slice(0, 60);
     const set = (from, to, l1 = l) => { if (q[from] !== undefined) l1[to] = q[from]; };
-    set('opacity', 'op'); set('hidden', 'hide'); set('rotate', 'rot'); set('flip', 'fx'); set('outline', 'ol'); set('outlineColor', 'olc');
+    set('opacity', 'op'); set('hidden', 'hide'); set('clip', 'clip'); set('rotate', 'rot'); set('flip', 'fx'); set('outline', 'ol'); set('outlineColor', 'olc');
     if (q.blend !== undefined) { must(BLENDS.some(([b]) => b === q.blend), `No blend mode called ${q.blend}`); l.blend = q.blend === 'source-over' ? undefined : q.blend; }
     if (q.shadow) { const s = q.shadow; Object.assign(l, { sh: s.opacity ?? 60, shb: s.blur ?? 20, shd: s.distance ?? 14, sha: s.angle ?? 90, shc: s.color ?? '#000000' }); }
     if (q.glow) Object.assign(l, { gl: q.glow.size ?? 20, gls: q.glow.strength ?? 80, glc: q.glow.color ?? '#ffffff' });
