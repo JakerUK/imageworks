@@ -1,6 +1,6 @@
 # Imageworks MCP
 
-Lets your own AI make thumbnails in Imageworks. Give it a reference, your pictures or just an idea, and get back an editable PSD and a PNG.
+Lets your own AI make thumbnails in Imageworks. Give it a reference, your pictures or just an idea, and get back an editable PSD and a PNG. Everything stays a separate layer: a dashboard or chart is built from its parts, so you can move the arrow, the text or the graph on its own.
 
 It runs on your computer and drives the editor in a hidden Chrome or Edge window. Nothing is uploaded by Imageworks, and no AI is added to it. It does not generate pictures: it uses your files, the built-in stock photos, shapes, emoji and text. Your AI provider sees what you give it and the previews.
 

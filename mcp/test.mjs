@@ -45,6 +45,19 @@ const back = (await call('open_file', { file: soft.saved.psd })).layersBottomToT
 assert.deepEqual([back.blend, back.blur], ['screen', 40], 'blend and blur survive the PSD');
 const off = await call('update_layers', { layers: [{ id: back.id, blur: 0 }] });
 assert.equal(off.layersBottomToTop.at(-1).blur, undefined);
+// a graph is its own movable layer, and related parts sit in a folder
+await call('new_design', { name: 'graph' });
+const graph = await call('add_layers', { layers: [
+  { kind: 'shape', shape: 'rect', folder: 'Card', width: 800, height: 600 },
+  { kind: 'line', folder: 'Card', points: [[700, 700], [900, 600], [1200, 400]], lineWidth: 10, color: '#0f9d4a', areaColor: '#0f9d4a' },
+] });
+const [card, plot, folder] = graph.layersBottomToTop;
+assert.deepEqual([folder.type, card.folder, plot.folder, plot.box], ['group', folder.id, folder.id, [690, 390, 1210, 710]]);
+const moved = await call('update_layers', { layers: [{ id: plot.id, x: 500, color: '#ff0000' }] });
+assert.deepEqual(moved.layersBottomToTop[1].box, [240, 390, 760, 710]);
+assert.deepEqual(moved.layersBottomToTop[0].box, card.box, 'the card stays put');
+const graphFile = await call('save', { folder: out, name: 'graph' });
+assert.equal((await call('open_file', { file: graphFile.saved.psd })).layersBottomToTop.length, 3, 'layers and folder survive the PSD');
 // background removal on a picture
 await call('new_design', { name: 'cut' });
 const cut = await call('add_layers', { layers: [{ kind: 'image', file: stock, cutout: true }] });

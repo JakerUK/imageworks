@@ -8,11 +8,32 @@ window.mcp = (() => {
   const find = (id) => must(layers.find((l) => l.id === id), `There is no layer with id ${id}. Call list_layers.`);
   const load = async (url) => addAsset(await (await fetch(url)).blob());
 
+  // a graph or freehand line as its own layer, boxed tightly so it can be moved and resized; the shading under it travels with it
+  function line({ points, lineWidth = 8, color = '#ffffff', areaColor }) {
+    must(points?.length > 1, 'A line needs at least two points');
+    const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]), left = Math.min(...xs) - lineWidth, top = Math.min(...ys) - lineWidth;
+    const w = Math.max(...xs) + lineWidth - left, h = Math.max(...ys) + lineWidth - top, p = points.flatMap(([x, y]) => [x - left, y - top]), strokes = [];
+    if (areaColor) {
+      const cv = canvas(w, h), g = cv.getContext('2d'), end = p.length - 2, floor = h - lineWidth, asset = 'a' + newId();
+      g.fillStyle = areaColor; g.globalAlpha = .2; g.beginPath(); g.moveTo(p[0], floor); g.lineTo(p[0], p[1]);
+      let i = 2; for (; i < end; i += 2) g.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 2]) / 2, (p[i + 1] + p[i + 3]) / 2); // the same curve the stroke follows
+      g.lineTo(p[end], p[end + 1]); g.lineTo(p[end], floor); g.fill();
+      assets.set(asset, { img: cv, w: cv.width, h: cv.height, blob: null }); strokes.push({ fill: asset });
+    }
+    strokes.push({ p, s: lineWidth, c: color });
+    return drawing('Line', { x: left + w / 2, y: top + h / 2, w, h, W: w, H: h, strokes });
+  }
+  function intoFolder(l, name) { // a folder sits just above what is in it
+    let g = layers.find((q) => q.type === 'group' && q.name === name);
+    if (!g) layers.push((g = { type: 'group', id: newId(), name }));
+    l.in = g.id; layers.splice(layers.indexOf(g), 0, l);
+  }
   async function create(q) {
     const id = newId(), mid = { x: W / 2, y: H / 2 };
     if (q.kind === 'background') { must(FILLS[q.fill || 'solid'], `No fill called ${q.fill}`); return { ...fill(q.fill || 'solid'), id, lock: false }; }
     if (q.kind === 'text') return { ...text(must(q.text, 'Text layers need text'), mid.x, mid.y, q.size || Math.round(H / 8), { c: '#ffffff', align: 'center' }), id };
     if (q.kind === 'shape') { must(SHAPES[q.shape], `No shape called ${q.shape}`); return { ...shape(q.shape, mid.x, mid.y), id }; }
+    if (q.kind === 'line') return { ...line(q), id };
     let asset, name, cover1 = false;
     if (q.kind === 'photo') { must(STOCK[q.stock], `No stock photo called ${q.stock}`); asset = await load(`stock/${q.stock}.webp`); name = STOCK[q.stock]; cover1 = true; }
     else if (q.kind === 'emoji') { must(EMOJI.includes(q.emoji), `No emoji called ${q.emoji}`); asset = await load(`emoji/${q.emoji}.svg`); name = q.emoji.replaceAll('-', ' '); }
@@ -33,6 +54,8 @@ window.mcp = (() => {
     if (q.shadow) { const s = q.shadow; Object.assign(l, { sh: s.opacity ?? 60, shb: s.blur ?? 20, shd: s.distance ?? 14, sha: s.angle ?? 90, shc: s.color ?? '#000000' }); }
     if (q.glow) Object.assign(l, { gl: q.glow.size ?? 20, gls: q.glow.strength ?? 80, glc: q.glow.color ?? '#ffffff' });
     if (q.adjust) for (const [from, to] of [['brightness', 'br'], ['contrast', 'co'], ['saturation', 'sa'], ['warmth', 'te'], ['vibrance', 'vi']]) if (q.adjust[from] !== undefined) l[to] = q.adjust[from];
+    if (l.type === 'draw' && q.color !== undefined) l.strokes = l.strokes.map((s) => (s.p ? { ...s, c: q.color } : s));
+    if (l.type === 'group') return;
     if (l.type === 'text') {
       if (q.text !== undefined) { if (q.text !== l.text) delete l.runs; l.text = q.text; if (q.name === undefined) l.name = q.text.replace(/\s+/g, ' ').slice(0, 60); }
       if (q.font !== undefined) { must(FONTS[q.font], `No font called ${q.font}`); l.font = q.font; }
@@ -75,7 +98,7 @@ window.mcp = (() => {
       const notes = [...document.querySelectorAll('#sheet[open] li')].map((e) => e.textContent); if (sheet.open) sheet.close();
       leaveHome(); open = true; await settle(); return { ...describe(), ...(notes.length ? { changedOnOpening: notes } : {}) };
     },
-    async add(list1) { need(); const added = []; try { for (const q of list1) { const l = await create(q); await apply(l, q); layers.push(l); added.push(l.id); } } catch (e) { layers = layers.filter((l) => !added.includes(l.id)); throw e; } await settle(); return { added, ...describe() }; },
+    async add(list1) { need(); const added = []; try { for (const q of list1) { const l = await create(q); await apply(l, q); if (q.folder) intoFolder(l, q.folder); else layers.push(l); added.push(l.id); } } catch (e) { layers = layers.filter((l) => !added.includes(l.id) && (l.type !== 'group' || layers.some((m) => m.in === l.id && !added.includes(m.id)))); throw e; } await settle(); return { added, ...describe() }; },
     async update(list1) { need(); const was = JSON.stringify(layers); try { for (const q of list1) await apply(find(q.id), q); } catch (e) { layers = JSON.parse(was); throw e; } await settle(); return describe(); },
     async remove(ids) { need(); ids.forEach(find); layers = layers.filter((l) => !ids.includes(l.id) && !ids.includes(l.in)); await settle(); return describe(); },
     async move(id, to) { need(); const l = find(id); layers.splice(layers.indexOf(l), 1); layers.splice(Math.max(0, Math.min(layers.length, to)), 0, l); await settle(); return describe(); },
