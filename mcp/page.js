@@ -12,12 +12,12 @@ window.mcp = (() => {
   function line({ points, lineWidth = 8, color = '#ffffff', areaColor }) {
     must(points?.length > 1, 'A line needs at least two points');
     const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]), left = Math.min(...xs) - lineWidth, top = Math.min(...ys) - lineWidth;
-    const w = Math.max(...xs) + lineWidth - left, h = Math.max(...ys) + lineWidth - top, p = points.flatMap(([x, y]) => [x - left, y - top]), strokes = [];
+    const w = Math.max(...xs) + lineWidth - left, h = Math.max(...ys) + lineWidth - top, at = points.map(([x, y]) => [x - left, y - top]), p = at.flatMap((q) => [...q, ...q, ...q]), strokes = []; // each point three times: the editor smooths strokes, and a graph needs sharp corners
     if (areaColor) {
-      const cv = canvas(w, h), g = cv.getContext('2d'), end = p.length - 2, floor = h - lineWidth, asset = 'a' + newId();
-      g.fillStyle = areaColor; g.globalAlpha = .2; g.beginPath(); g.moveTo(p[0], floor); g.lineTo(p[0], p[1]);
-      let i = 2; for (; i < end; i += 2) g.quadraticCurveTo(p[i], p[i + 1], (p[i] + p[i + 2]) / 2, (p[i + 1] + p[i + 3]) / 2); // the same curve the stroke follows
-      g.lineTo(p[end], p[end + 1]); g.lineTo(p[end], floor); g.fill();
+      const cv = canvas(w, h), g = cv.getContext('2d'), floor = h - lineWidth, asset = 'a' + newId();
+      g.fillStyle = areaColor; g.globalAlpha = .2; g.beginPath(); g.moveTo(at[0][0], floor);
+      for (const [x, y] of at) g.lineTo(x, y);
+      g.lineTo(at.at(-1)[0], floor); g.fill();
       assets.set(asset, { img: cv, w: cv.width, h: cv.height, blob: null }); strokes.push({ fill: asset });
     }
     strokes.push({ p, s: lineWidth, c: color });
