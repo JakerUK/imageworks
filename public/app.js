@@ -1,7 +1,7 @@
 // The document: selection, dragging, history, photos and saving. Drawing lives in engine.js, the interface in ui.js.
 const $ = (i) => document.getElementById(i), el = (tag, o = {}, ...kids) => { const e = Object.assign(document.createElement(tag), o); e.append(...kids); return e; };
 /* ---------- the document ---------- */
-let layers = [], sel = new Set(), tool = 'move', zoom = .5, px = 0, py = 0, fitted = true, guides = false, dirty = true, serial = 0, area = null, box1 = null, brush = { s: 24, h: 100, t: 'round', a: 0, r: 100, sp: 10, sc: 0, js: 0, ja: 0, o: 100 }, rubber = { ...brush, s: 90, h: 80, back: false }, mend = { ...brush, s: 70, h: 30, o: 50 }, auto = true, handles = true, maskOn = null, lines = [], rulers = true, ink = { fg: '#111111', bg: '#ffffff' };
+let layers = [], sel = new Set(), tool = 'move', zoom = .5, px = 0, py = 0, fitted = true, guides = false, dirty = true, serial = 0, area = null, box1 = null, brush = { s: 24, h: 100, t: 'round', a: 0, r: 100, sp: 10, sc: 0, js: 0, ja: 0, o: 100 }, rubber = { ...brush, s: 90, h: 80, back: false }, mend = { ...brush, s: 70, h: 30, o: 50 }, auto = false, handles = true, maskOn = null, lines = [], rulers = true, ink = { fg: '#111111', bg: '#ffffff' };
 const cache = new Map(), view = $('view'), page = $('page'), c = $('c'), over = $('over');
 const newId = () => 'l' + Date.now().toString(36) + (serial++).toString(36);
 const find = (id) => layers.find((l) => l.id === id), picked = () => layers.filter((l) => sel.has(l.id) || sel.has(l.in)), chosen = () => picked().filter((l) => l.type !== 'group'), one = () => { const l = sel.size === 1 ? find([...sel][0]) : null; return l?.type === 'group' ? null : l; };
@@ -157,7 +157,8 @@ view.addEventListener('pointerdown', (e) => {
   const h = e.target.dataset.h;
   if (h && !one()) { drag = scaleAll(h); return; }
   if (h) { const l = one(); drag = { kind: h === 'r' ? 'rotate' : 'size', h, l, o: structuredClone(l), x, y }; return; }
-  let l = hit(x, y); if (tool === 'move' && !auto && chosen().some((q) => !q.lock)) { drag = { kind: 'move', x, y, o: chosen().filter((q) => !q.lock).map((q) => [q, q.x, q.y]), still: true }; if (e.altKey) { duplicate(chosen(), 0); drag.o = chosen().map((q) => [q, q.x, q.y]); } return; }
+  // with a layer selected, a drag moves it wherever it starts. Ctrl swaps Auto-Select; an empty spot off the picture lets go
+  let l = hit(x, y); if (tool === 'move' && auto === (e.ctrlKey || e.metaKey) && (l || (x >= 0 && y >= 0 && x <= W && y <= H)) && chosen().some((q) => !q.lock)) { drag = { kind: 'move', x, y, o: chosen().filter((q) => !q.lock).map((q) => [q, q.x, q.y]), still: true }; if (e.altKey) { duplicate(chosen(), 0); drag.o = chosen().map((q) => [q, q.x, q.y]); } return; }
   if (tool === 'move' && (!l || (covers(l) && !sel.has(l.id)))) { drag = band(x, y, l, e); return; } if (l && e.shiftKey) return select(l.id, true);
   if (!l) return select([]);
   if (!sel.has(l.id) && !sel.has(l.in)) select(l.id); if (e.altKey) duplicate(chosen(), 0);
@@ -208,7 +209,7 @@ function drop1(e) {
 }
 view.addEventListener('pointerup', drop1); view.addEventListener('pointercancel', drop1); view.addEventListener('pointerleave', () => { tip = null; redraw(); });
 view.addEventListener('mousedown', (e) => { if (typing1) e.preventDefault(); });
-view.addEventListener('dblclick', (e) => { if (typing1 || dye || tool !== 'move') return; const l = hit(...at(e)); if (l?.type === 'text') { select(l.id); editText(); } });
+view.addEventListener('dblclick', (e) => { if (typing1 || dye || tool !== 'move') return; const l = hit(...at(e)); if (l?.type === 'text' && (auto || !chosen().some((q) => !q.lock) || sel.has(l.id))) { select(l.id); editText(); } });
 
 /* ---------- drawing and erasing ---------- */
 // a copy of the layer's mask to paint on in page coordinates, whatever the layer's turn, flip or crop
