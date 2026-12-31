@@ -383,7 +383,8 @@ function compose(c, layers, scale, { cache } = {}) {
   const folder = new Map(layers.filter((l) => l.type === 'group').map((l) => [l.id, l])), gone = (l) => l.hide || folder.get(l.in)?.hide, clear = (l) => (l.op ?? 1) * (folder.get(l.in)?.op ?? 1);
   const put1 = (g, c, l, op, blend) => {
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = op; g.globalCompositeOperation = blend || 'source-over';
-    if (l.type === 'adjust') { let t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); t = graded(t, l, scale); const m = l.mask && !l.nomask && assets.get(l.mask); if (m) { const q = t.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } g.drawImage(t, 0, 0); return; }
+    if (l.type === 'adjust') { let t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); t = graded(t, l, scale); const page = { ...l, w: W, h: H }; if (l.num) t = numbered(t, page, scale, 0); if (l.dit) t = dithered(t, page, scale, 0); // an overlay: its grid stays on the page and reads whatever is below
+      const m = l.mask && !l.nomask && assets.get(l.mask); if (m) { const q = t.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } g.drawImage(t, 0, 0); return; }
     const s = sprite(l, scale, cache); place(g, l, scale); g.drawImage(s.c, -l.w / 2 - s.pad, -l.h / 2 - s.pad, s.c.width / scale, s.c.height / scale);
   };
   for (let i = 0; i < layers.length; i++) {

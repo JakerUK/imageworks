@@ -34,6 +34,7 @@ window.mcp = (() => {
     if (q.kind === 'text') return { ...text(must(q.text, 'Text layers need text'), mid.x, mid.y, q.size || Math.round(H / 8), { c: '#ffffff', align: 'center' }), id };
     if (q.kind === 'shape') { must(SHAPES[q.shape], `No shape called ${q.shape}`); return { ...shape(q.shape, mid.x, mid.y), id }; }
     if (q.kind === 'line') return { ...line(q), id };
+    if (q.kind === 'numbersOverlay' || q.kind === 'ditherOverlay') { const of = q.kind === 'numbersOverlay' ? 'num' : 'dit', l = { type: 'adjust', of, id, name: PARTS[of][0], ...mid, w: W, h: H }; fxOn(l, of); return l; }
     let asset, name, cover1 = false;
     if (q.kind === 'photo') { must(STOCK[q.stock], `No stock photo called ${q.stock}`); asset = await load(`stock/${q.stock}.webp`); name = STOCK[q.stock]; cover1 = true; }
     else if (q.kind === 'emoji') { must(EMOJI.includes(q.emoji), `No emoji called ${q.emoji}`); asset = await load(`emoji/${q.emoji}.svg`); name = q.emoji.replaceAll('-', ' '); }
