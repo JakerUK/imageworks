@@ -271,21 +271,14 @@ function paintStrokes(g, l, k) {
   }
   g.drawImage(b.c, 0, 0, lw, lh); const s = all[all.length - 1]; if (s && !s.fill) { if (apart(s)) show(g, s); else if (plain(s)) stroke(g, s, k); }
 }
-const FREE = new Set(['x', 'y', 'rot', 'op', 'blend', 'name', 'hide', 'lock', 'fx', 'fy', 'id', 'in', 'clip', 'shut']);
-function sprite(l, scale, cache) {
-  const key = JSON.stringify(l, (k, v) => (FREE.has(k) ? undefined : v)) + scale + '/' + fontTick, had = cache?.get(l.id); if (had?.key === key) return had;
-  const line = l.type === 'shape' ? (l.sw || 0) * 2 + 30 : l.type === 'text' ? l.size * .3 : 0;
-  const pad = Math.ceil((l.ol || 0) + (l.type === 'image' ? 0 : (l.bl || 0) * 3 + (l.bx || 0)) + (l.mb || 0) / 2 + line + Math.max((l.gl || 0) * 2.2, l.sh ? (l.shb || 0) * 1.6 + (l.shd || 0) : 0)) + (l.type === 'fill' ? 0 : 2);
-  const w = (l.w + pad * 2) * scale, h = (l.h + pad * 2) * scale;
-  let base = canvas(w, h), g = base.getContext('2d');
-  g.scale(scale, scale); g.translate(pad, pad); paint(g, l);
-  const m = l.mask && !l.nomask && assets.get(l.mask);
-  if (m) {
-    g.globalCompositeOperation = 'destination-in'; g.imageSmoothingQuality = 'high';
-    const a = l.type === 'image' && assets.get(l.asset);
-    if (a) { const kx = m.w / a.w, ky = m.h / a.h; g.drawImage(m.img, l.src[0] * kx, l.src[1] * ky, l.src[2] * kx, l.src[3] * ky, 0, 0, l.w, l.h); } else g.drawImage(m.img, 0, 0, l.w, l.h);
-    g.globalCompositeOperation = 'source-over';
-  }
+// the box a layer covers on the page, turned or not
+const bounds = (l) => { const a = (l.rot || 0) * Math.PI / 180, w = Math.abs(l.w * Math.cos(a)) + Math.abs(l.h * Math.sin(a)), h = Math.abs(l.w * Math.sin(a)) + Math.abs(l.h * Math.cos(a)); return [l.x - w / 2, l.y - h / 2, l.x + w / 2, l.y + h / 2]; };
+// how far a layer draws past its box: its own paint, then its style
+const bleed = (l) => (l.type === 'shape' ? (l.sw || 0) * 2 + 30 : l.type === 'text' ? l.size * .3 : 0);
+const reach = (l) => (l.ol || 0) + (l.type === 'image' ? 0 : (l.bl || 0) * 3 + (l.bx || 0)) + (l.mb || 0) / 2 + Math.max((l.gl || 0) * 2.2, l.sh ? (l.shb || 0) * 1.6 + (l.shd || 0) : 0);
+// the layer style: blurs, overlays, inner light, stroke, glow and shadow, put on an already painted canvas
+function dress(base, l, m, scale, pad) {
+  const w = base.width, h = base.height;
   if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && !l.feather && (l.bl || l.bx) && !l.mb && !l.zb && !l.pix) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
   if (l.ov) { const q = base.getContext('2d'); q.setTransform(1, 0, 0, 1, 0, 0); q.globalCompositeOperation = 'source-atop'; q.globalAlpha = l.ov / 100; q.fillStyle = l.ovc; q.fillRect(0, 0, w, h); q.globalAlpha = 1; q.globalCompositeOperation = 'source-over'; }
   if (l.go) { const q = base.getContext('2d'), a = (l.goa ?? 90) * Math.PI / 180, x = Math.cos(a) * l.w / 2, y = Math.sin(a) * l.h / 2; q.setTransform(scale, 0, 0, scale, pad * scale, pad * scale); const f = q.createLinearGradient(l.w / 2 - x, l.h / 2 - y, l.w / 2 + x, l.h / 2 + y); f.addColorStop(0, l.goc); f.addColorStop(1, l.goc2); q.globalCompositeOperation = 'source-atop'; q.globalAlpha = l.go / 100; q.fillStyle = f; q.fillRect(-pad, -pad, l.w + pad * 2, l.h + pad * 2); q.globalAlpha = 1; q.globalCompositeOperation = 'source-over'; }
@@ -302,6 +295,33 @@ function sprite(l, scale, cache) {
     if (l.gl) { q.shadowOffsetX = far; q.shadowOffsetY = 0; for (const [k, a] of [[2, .75], [1, .6], [.4, .5]]) { q.shadowColor = rgba(l.glc, a * (l.gls ?? 80) / 100); q.shadowBlur = l.gl * k * scale; q.drawImage(base, -far, 0); } }
     q.shadowColor = 'transparent'; q.drawImage(base, 0, 0); base = o;
   }
+  return base;
+}
+const styledFolder = (l) => l?.type === 'group' && ['bl', 'bx', 'ol', 'is', 'ig', 'go', 'ov', 'gl', 'sh'].some((k) => l[k]);
+// a folder with a style is painted as one picture, then dressed like a layer
+function folderSprite(f, kids, scale, cache) {
+  const seen = kids.filter((l) => !l.hide && l.type !== 'adjust'); if (!seen.length) return;
+  const all = seen.map(bounds), [x, y] = [0, 1].map((i) => Math.floor(Math.min(...all.map((q) => q[i])))), [X, Y] = [2, 3].map((i) => Math.ceil(Math.max(...all.map((q) => q[i]))));
+  const own = kids.map((l) => ({ ...l, x: l.x - x, y: l.y - y, in: undefined })), key = JSON.stringify([{ ...f, name: 0, op: 0, shut: 0 }, own]) + scale + '/' + fontTick, had = cache?.get(f.id); if (had?.key === key) return Object.assign(had, { x, y });
+  const pad = Math.ceil(reach(f) + Math.max(...seen.map((l) => reach(l) + bleed(l)))) + 2, base = canvas((X - x + pad * 2) * scale, (Y - y + pad * 2) * scale);
+  compose(base, own.map((l) => ({ ...l, x: l.x + pad, y: l.y + pad })), scale, { cache });
+  const out = { key, c: dress(base, { ...f, w: X - x, h: Y - y }, null, scale, pad), pad, x, y }; cache?.set(f.id, out); return out;
+}
+const FREE = new Set(['x', 'y', 'rot', 'op', 'blend', 'name', 'hide', 'lock', 'fx', 'fy', 'id', 'in', 'clip', 'shut']);
+function sprite(l, scale, cache) {
+  const key = JSON.stringify(l, (k, v) => (FREE.has(k) ? undefined : v)) + scale + '/' + fontTick, had = cache?.get(l.id); if (had?.key === key) return had;
+  const pad = Math.ceil(reach(l) + bleed(l)) + (l.type === 'fill' ? 0 : 2);
+  const w = (l.w + pad * 2) * scale, h = (l.h + pad * 2) * scale;
+  let base = canvas(w, h), g = base.getContext('2d');
+  g.scale(scale, scale); g.translate(pad, pad); paint(g, l);
+  const m = l.mask && !l.nomask && assets.get(l.mask);
+  if (m) {
+    g.globalCompositeOperation = 'destination-in'; g.imageSmoothingQuality = 'high';
+    const a = l.type === 'image' && assets.get(l.asset);
+    if (a) { const kx = m.w / a.w, ky = m.h / a.h; g.drawImage(m.img, l.src[0] * kx, l.src[1] * ky, l.src[2] * kx, l.src[3] * ky, 0, 0, l.w, l.h); } else g.drawImage(m.img, 0, 0, l.w, l.h);
+    g.globalCompositeOperation = 'source-over';
+  }
+  base = dress(base, l, m, scale, pad);
   const out = { key, c: base, pad, scale }; cache?.set(l.id, out); return out;
 }
 function place(g, l, scale) { g.setTransform(scale, 0, 0, scale, l.x * scale, l.y * scale); g.rotate((l.rot || 0) * Math.PI / 180); g.scale(l.fx ? -1 : 1, l.fy ? -1 : 1); }
@@ -316,7 +336,7 @@ function compose(c, layers, scale, { cache } = {}) {
     const s = sprite(l, scale, cache); place(g, l, scale); g.drawImage(s.c, -l.w / 2 - s.pad, -l.h / 2 - s.pad, s.c.width / scale, s.c.height / scale);
   };
   for (let i = 0; i < layers.length; i++) {
-    const l = layers[i], tops = []; if (l.type === 'group') continue; while (layers[i + 1]?.clip && layers[i + 1].type !== 'group' && l.type !== 'adjust') tops.push(layers[++i]); if (gone(l)) continue; const live = tops.filter((q) => !gone(q));
+    const l = layers[i], tops = []; if (l.type === 'group') { const s = !l.hide && styledFolder(l) && folderSprite(l, layers.filter((q) => q.in === l.id), scale, cache); if (s) { g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = l.op ?? 1; g.globalCompositeOperation = 'source-over'; g.drawImage(s.c, (s.x - s.pad) * scale, (s.y - s.pad) * scale); } continue; } while (layers[i + 1]?.clip && layers[i + 1].type !== 'group' && l.type !== 'adjust') tops.push(layers[++i]); if (gone(l) || styledFolder(folder.get(l.in))) continue; const live = tops.filter((q) => !gone(q));
     if (!live.length) { put1(g, c, l, clear(l), l.blend); continue; }
     let t = canvas(c.width, c.height); put1(t.getContext('2d'), t, l, 1); // layers clipped to this one only show where it does
     for (const q of live) { const n = canvas(c.width, c.height), z = n.getContext('2d'); z.imageSmoothingQuality = 'high'; z.drawImage(t, 0, 0); put1(z, n, q, clear(q), q.blend); z.setTransform(1, 0, 0, 1, 0, 0); z.globalAlpha = 1; z.globalCompositeOperation = 'destination-in'; z.drawImage(t, 0, 0); t = n; }

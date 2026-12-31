@@ -97,7 +97,7 @@ function marks() { // outline and handles, kept as page elements so they stay sh
     if (typing1 === l.id) { const [i, j] = range(), p = (q) => q.map(([x, y]) => `${x * zoom},${y * zoom}`).join(' '); b.insertAdjacentHTML('beforeend', `<svg class="type">${i < j ? highlight(l, i, j).map((q) => `<polygon points="${p(q)}"/>`).join('') : (() => { const { a, b: e } = caretAt(l, i); return `<polyline points="${p([a, e])}"/>`; })()}</svg>`); }
     over.append(b);
   }
-  const many = group1(); if (many && !bare) { const [x, y, u, v] = many, b = el('div', { className: 'box' }); b.style.cssText = `left:${x * zoom}px;top:${y * zoom}px;width:${(u - x) * zoom}px;height:${(v - y) * zoom}px`; for (const k of ['nw', 'ne', 'se', 'sw']) { const h = el('div', { className: 'h ' + k }); h.dataset.h = k; h.style.cssText = `left:${spots[k][0] * 100}%;top:${spots[k][1] * 100}%;cursor:${k === 'nw' || k === 'se' ? 'nwse' : 'nesw'}-resize`; b.append(h); } over.append(b); }
+  const many = group1(); if (many && !bare) { const [x, y, u, v] = many, b = el('div', { className: 'box' }); b.style.cssText = `left:${x * zoom}px;top:${y * zoom}px;width:${(u - x) * zoom}px;height:${(v - y) * zoom}px`; for (const k of ['nw', 'ne', 'se', 'sw']) { const h = el('div', { className: 'h ' + k }); h.dataset.h = k; h.style.cssText = `left:${spots[k][0] * 100}%;top:${spots[k][1] * 100}%;cursor:${k === 'nw' || k === 'se' ? 'nwse' : 'nesw'}-resize`; b.append(h); } if (!typing1) { const r = el('div', { className: 'h r', title: 'Rotate' }); r.dataset.h = 'r'; r.style.cssText = 'left:50%;top:-26px'; b.append(r); } over.append(b); }
   if (box1) { const b = el('div', { className: 'band' }); b.style.cssText = `left:${box1[0] * zoom}px;top:${box1[1] * zoom}px;width:${box1[2] * zoom}px;height:${box1[3] * zoom}px`; over.append(b); }
   for (const [axis, v] of snaps) { const g = el('div', { className: 'g' }); g.style.cssText = axis === 'x' ? `left:${v * zoom}px;top:0;width:1px;height:100%` : `top:${v * zoom}px;left:0;height:1px;width:100%`; over.append(g); }
   if (tip && painting) { const b = tipOf(), t = el('div', { className: 'tip' + (b.t === 'square' ? ' sq' : '') }), n = b.s * zoom * (b.t === 'square' ? .875 : 1); t.style.cssText = `left:${tip[0] * zoom}px;top:${tip[1] * zoom}px;width:${n}px;height:${n * b.r / 100}px;transform:translate(-50%,-50%) rotate(${b.a}deg)`; over.append(t); }
@@ -116,7 +116,6 @@ function hit(x, y) { // topmost layer with something drawn near the pointer
     for (let k = 3; k < d.length; k += 16) if (d[k] > 40) return l;
   }
 }
-const bounds = (l) => { const a = (l.rot || 0) * Math.PI / 180, w = Math.abs(l.w * Math.cos(a)) + Math.abs(l.h * Math.sin(a)), h = Math.abs(l.w * Math.sin(a)) + Math.abs(l.h * Math.cos(a)); return [l.x - w / 2, l.y - h / 2, l.x + w / 2, l.y + h / 2]; };
 // a photo that fills the canvas counts as backdrop: click selects it, dragging over it draws a selection box
 const covers = (l) => { if (l.type !== 'image') return false; const b = bounds(l); return b[0] <= 4 && b[1] <= 4 && b[2] >= W - 4 && b[3] >= H - 4; };
 function within(l, x, y, u, v) { // does the box pass over anything drawn on this layer
@@ -137,7 +136,16 @@ function snapper(e) {
   return (axis, at, near = 7 / zoom) => { let best = near, line; for (const g of goals[axis]) if (Math.abs(g - at) < best) { best = Math.abs(g - at); line = g; } return line === undefined ? null : { axis, line, off: best }; };
 }
 const nearest = (hits) => hits.filter(Boolean).sort((a, b) => a.off - b.off)[0];
-function scaleLayer(l, o, k) { l.w = o.w * k; l.h = o.h * k; for (const q of ['size', 'sw', 'rad', 'ol', 'ls', 'wrap', 'tall', 'gl', 'shb', 'shd', 'isb', 'isd', 'igb', 'bl', 'bx', 'mb', 'pix']) if (o[q]) l[q] = o[q] * k; }
+const SCALED = ['size', 'sw', 'rad', 'ol', 'ls', 'wrap', 'tall', 'gl', 'shb', 'shd', 'isb', 'isd', 'igb', 'bl', 'bx', 'mb', 'pix'];
+function scaleLayer(l, o, k) { l.w = o.w * k; l.h = o.h * k; for (const q of SCALED) if (o[q]) l[q] = o[q] * k; }
+// turn layers about one point, from how they were ([layer, copy] pairs)
+function rotate(all, deg, [cx, cy]) { for (const [l, o] of all) { const [x, y] = turn(o.x - cx, o.y - cy, deg); Object.assign(l, { x: cx + x, y: cy + y, rot: (((o.rot || 0) + deg) % 360 + 540) % 360 - 180 }); } }
+const turnable = () => chosen().filter((l) => !l.lock && l.type !== 'adjust').map((l) => [l, structuredClone(l)]);
+const middle = (all) => { const b = all.map(([l]) => bounds(l)); return [0, 1].map((i) => (Math.min(...b.map((q) => q[i])) + Math.max(...b.map((q) => q[i + 2]))) / 2); };
+function spinAll(x, y) { // rotate everything selected together, about its middle
+  const all = turnable(), c = middle(all), from = Math.atan2(y - c[1], x - c[0]);
+  return { move(x, y, e) { const a = (Math.atan2(y - c[1], x - c[0]) - from) * 180 / Math.PI, s = e.shiftKey ? 15 : 90, n = Math.round(a / s) * s; rotate(all, Math.round(e.shiftKey || Math.abs(a - n) < 3 ? n : a), c); }, done() { commit(); } };
+}
 function scaleAll(h) { // resize everything selected together, from the opposite corner
   const g = group1(), all = chosen().filter((l) => !l.lock && l.type !== 'adjust').map((l) => [l, structuredClone(l)]), fx = h.includes('w') ? g[2] : g[0], fy = h.includes('n') ? g[3] : g[1], w = g[2] - g[0], t = g[3] - g[1];
   const sides1 = [['x', fx, h.includes('w') ? g[0] : g[2]], ['y', fy, h.includes('n') ? g[1] : g[3]]];
@@ -155,7 +163,7 @@ view.addEventListener('pointerdown', (e) => {
   if (space || tool === 'hand' || e.button === 1 || e.button === 2) { drag = { kind: 'pan', x: e.clientX - px, y: e.clientY - py }; view.style.cursor = 'grabbing'; return; }
   if (TOOLS[tool].down) { const go = TOOLS[tool].down(x, y, e); if (go) drag = go; if (go !== undefined) return; }
   const h = e.target.dataset.h;
-  if (h && !one()) { drag = scaleAll(h); return; }
+  if (h && !one()) { drag = h === 'r' ? spinAll(x, y) : scaleAll(h); return; }
   if (h) { const l = one(); drag = { kind: h === 'r' ? 'rotate' : 'size', h, l, o: structuredClone(l), x, y }; return; }
   // with a layer selected, a drag moves it wherever it starts. Ctrl swaps Auto-Select; an empty spot off the picture lets go
   let l = hit(x, y); if (tool === 'move' && auto === (e.ctrlKey || e.metaKey) && (l || (x >= 0 && y >= 0 && x <= W && y <= H)) && chosen().some((q) => !q.lock)) { drag = { kind: 'move', x, y, o: chosen().filter((q) => !q.lock).map((q) => [q, q.x, q.y]), still: true }; if (e.altKey) { duplicate(chosen(), 0); drag.o = chosen().map((q) => [q, q.x, q.y]); } return; }
