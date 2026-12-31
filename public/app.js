@@ -150,7 +150,7 @@ view.addEventListener('pointerdown', (e) => {
   if (e.target.closest('.ruler')) return;
   touches.set(e.pointerId, e); view.setPointerCapture(e.pointerId); if (dye && !space && e.button === 0 && touches.size === 1) { drag = dropper(e, (v) => dye.put(v)); return; } if (typing1 && !space && e.button === 0 && touches.size === 1) { const h = e.target.dataset.h, l = one(), [x, y] = at(e); drag = h ? { kind: 'size', h, l, o: structuredClone(l), x, y } : typeDown(x, y, e); return; } if (document.activeElement !== document.body && document.activeElement !== view) document.activeElement.blur(); view.focus({ preventScroll: true });
   if (touches.size === 2) { if (drag?.undo) drag.undo(); const [a, b] = [...touches.values()]; drag = { kind: 'pinch', d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: zoom }; return; }
-  const [x, y] = at(e); if (e.button === 2 && PAINT.has(tool)) return brushBox(e.clientX, e.clientY); if (e.button === 2 && tool === 'move') { const l = hit(x, y); if (l && !sel.has(l.id)) select(l.id); return layerMenu(e); }
+  const [x, y] = at(e); if (e.button === 2 && PAINT.has(tool)) return brushBox(e.clientX, e.clientY); if (e.button === 2 && tool === 'move') { const l = hit(x, y); if (l && !sel.has(l.id)) select(l.id); return layerMenu(e, l); }
   if (e.target.dataset.line !== undefined && tool === 'move') { drag = pullLine(+e.target.dataset.line); return; }
   if (space || tool === 'hand' || e.button === 1 || e.button === 2) { drag = { kind: 'pan', x: e.clientX - px, y: e.clientY - py }; view.style.cursor = 'grabbing'; return; }
   if (TOOLS[tool].down) { const go = TOOLS[tool].down(x, y, e); if (go) drag = go; if (go !== undefined) return; }
