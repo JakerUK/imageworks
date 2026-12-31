@@ -61,13 +61,19 @@ function graded(src, l, scale) {
   if (l.shp || l.noi) { const g = src.getContext('2d', { willReadFrequently: true }), im = g.getImageData(0, 0, src.width, src.height), d = im.data, f = l.shp ? blurred(src, Math.max(.6, 1.4 * scale)).getContext('2d').getImageData(0, 0, src.width, src.height).data : null, k = (l.shp || 0) / 50, n = (l.noi || 0) * 1.2, rnd = rand(3); for (let i = 0; i < d.length; i += 4) { if (!d[i + 3]) continue; const q = n ? (rnd() - .5) * n : 0; for (let j = i; j < i + 3; j++) d[j] = d[j] + (f && f[i + 3] > 8 ? (d[j] - f[j]) * k : 0) + q; } g.putImageData(im, 0, 0); }
   return src;
 }
+// the layer's box from `startsAt` percent across, averaged into square cells, ready to be drawn over
+function cells(src, l, scale, pad, size, startsAt) {
+  const cell = Math.max(1, size * scale), top = pad * scale, left = top + l.w * scale * (startsAt || 0) / 100, wide = top + l.w * scale - left, high = l.h * scale;
+  const cols = Math.ceil(wide / cell - .01), rows = Math.ceil(high / cell - .01); if (cols < 1 || rows < 1) return;
+  const t = canvas(cols, rows), s = t.getContext('2d', { willReadFrequently: true }); s.imageSmoothingQuality = 'high'; s.drawImage(src, left, top, cols * cell, rows * cell, 0, 0, cols, rows);
+  const im = s.getImageData(0, 0, cols, rows), out = canvas(src.width, src.height), g = out.getContext('2d');
+  g.drawImage(src, 0, 0); g.beginPath(); g.rect(left, top, wide, high); g.clip(); g.clearRect(left, top, wide, high);
+  return { cell, left, top, cols, rows, im, s, t, out, g };
+}
 // the picture as a computer reads it: a grid of cells, each showing its own brightness from 0 to 255
 function numbered(src, l, scale, pad) {
-  const cell = Math.max(2, l.num * scale), top = pad * scale, left = top + l.w * scale * (l.numf || 0) / 100, wide = top + l.w * scale - left, high = l.h * scale;
-  const cols = Math.ceil(wide / cell - .01), rows = Math.ceil(high / cell - .01); if (cols < 1 || rows < 1) return src;
-  const t = canvas(cols, rows), s = t.getContext('2d', { willReadFrequently: true }); s.imageSmoothingQuality = 'high'; s.drawImage(src, left, top, cols * cell, rows * cell, 0, 0, cols, rows);
-  const d = s.getImageData(0, 0, cols, rows).data, out = canvas(src.width, src.height), g = out.getContext('2d'), line = Math.max(.5, cell / 24);
-  g.drawImage(src, 0, 0); g.beginPath(); g.rect(left, top, wide, high); g.clip(); g.clearRect(left, top, wide, high);
+  const q = cells(src, l, scale, pad, l.num, l.numf); if (!q) return src;
+  const { cell, left, top, cols, rows, out, g } = q, d = q.im.data, line = Math.max(.5, cell / 24);
   g.font = `700 ${cell * .42}px Consolas, Menlo, monospace`; g.textAlign = 'center'; g.textBaseline = 'middle';
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const at = (j * cols + i) * 4; if (d[at + 3] < 100) continue;
@@ -76,6 +82,19 @@ function numbered(src, l, scale, pad) {
     g.fillStyle = l.numg === false ? `rgb(${d[at]},${d[at + 1]},${d[at + 2]})` : `rgb(${v},${v},${v})`; g.fillRect(x + line / 2, y + line / 2, cell - line, cell - line);
     if (cell >= 7) { g.fillStyle = v > 140 ? '#000000' : '#ffffff'; g.fillText(v, x + cell / 2, y + cell / 2); }
   }
+  return out;
+}
+// old-screen dots: each block is fully on or off, in a fixed 4 x 4 pattern that reads as shades from a distance
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
+function dithered(src, l, scale, pad) {
+  const q = cells(src, l, scale, pad, l.dit, l.ditf); if (!q) return src;
+  const { cell, left, top, cols, rows, im, s, t, out, g } = q, d = im.data;
+  for (let i = 0, p = 0; p < cols * rows; p++, i += 4) {
+    const on = (BAYER[(p / cols & 3) * 4 + (p % cols & 3)] + .5) * 16, v = .3 * d[i] + .59 * d[i + 1] + .11 * d[i + 2];
+    for (let c = 0; c < 3; c++) d[i + c] = (l.ditg === false ? d[i + c] : v) > on ? 255 : 0;
+    d[i + 3] = d[i + 3] > 127 ? 255 : 0;
+  }
+  s.putImageData(im, 0, 0); g.imageSmoothingEnabled = false; g.drawImage(t, left, top, cols * cell, rows * cell);
   return out;
 }
 // breaking apart: square pieces that drift off, turn and shrink, more the further right they are
@@ -90,7 +109,7 @@ function shattered(src, l, scale, pad) {
   }
   return out;
 }
-const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'brk'];
+const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk'];
 function smear(src, n, move) { const out = canvas(src.width, src.height), g = out.getContext('2d'); for (let i = 0; i < n; i++) { g.save(); g.globalAlpha = 1 / (i + 1); move(g, i / (n - 1) - .5); g.drawImage(src, 0, 0); g.restore(); } return out; }
 function curve(p) { // smooth line through the points, as 256 values
   const n = p.length, out = new Float32Array(256), h = [], m = [], t = []; for (let i = 0; i < n - 1; i++) { h[i] = Math.max(1, p[i + 1][0] - p[i][0]); m[i] = (p[i + 1][1] - p[i][1]) / h[i]; } t[0] = m[0]; t[n - 1] = m[n - 2]; for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : 2 / (1 / m[i - 1] + 1 / m[i]);
@@ -308,8 +327,9 @@ const reach = (l) => (l.ol || 0) + (l.type === 'image' ? 0 : (l.bl || 0) * 3 + (
 // the layer style: blurs, overlays, inner light, stroke, glow and shadow, put on an already painted canvas
 function dress(base, l, m, scale, pad) {
   const w = base.width, h = base.height;
-  if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && !l.feather && (l.bl || l.bx) && !l.mb && !l.zb && !l.pix && !l.num && !l.brk) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
+  if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && !l.feather && (l.bl || l.bx) && !l.mb && !l.zb && !l.pix && !l.num && !l.dit && !l.brk) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
   if (l.num) base = numbered(base, l, scale, pad);
+  if (l.dit) base = dithered(base, l, scale, pad);
   if (l.brk) base = shattered(base, l, scale, pad);
   if (l.ov) { const q = base.getContext('2d'); q.setTransform(1, 0, 0, 1, 0, 0); q.globalCompositeOperation = 'source-atop'; q.globalAlpha = l.ov / 100; q.fillStyle = l.ovc; q.fillRect(0, 0, w, h); q.globalAlpha = 1; q.globalCompositeOperation = 'source-over'; }
   if (l.go) { const q = base.getContext('2d'), a = (l.goa ?? 90) * Math.PI / 180, x = Math.cos(a) * l.w / 2, y = Math.sin(a) * l.h / 2; q.setTransform(scale, 0, 0, scale, pad * scale, pad * scale); const f = q.createLinearGradient(l.w / 2 - x, l.h / 2 - y, l.w / 2 + x, l.h / 2 + y); f.addColorStop(0, l.goc); f.addColorStop(1, l.goc2); q.globalCompositeOperation = 'source-atop'; q.globalAlpha = l.go / 100; q.fillStyle = f; q.fillRect(-pad, -pad, l.w + pad * 2, l.h + pad * 2); q.globalAlpha = 1; q.globalCompositeOperation = 'source-over'; }
@@ -328,7 +348,7 @@ function dress(base, l, m, scale, pad) {
   }
   return base;
 }
-const styledFolder = (l) => l?.type === 'group' && ['bl', 'bx', 'num', 'brk', 'ol', 'is', 'ig', 'go', 'ov', 'gl', 'sh'].some((k) => l[k]);
+const styledFolder = (l) => l?.type === 'group' && ['bl', 'bx', 'num', 'dit', 'brk', 'ol', 'is', 'ig', 'go', 'ov', 'gl', 'sh'].some((k) => l[k]);
 // a folder with a style is painted as one picture, then dressed like a layer
 function folderSprite(f, kids, scale, cache) {
   const seen = kids.filter((l) => !l.hide && l.type !== 'adjust'); if (!seen.length) return;
