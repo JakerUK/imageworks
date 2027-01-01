@@ -35,8 +35,8 @@ function boxed(src, r) {
 }
 // light, contrast, hue, saturation, warmth, invert and punch (local contrast) in one pass
 function graded(src, l, scale) {
-  const { br = 0, co = 0, sa = 0, te = 0, ti = 0, vi = 0, cl = 0, bl = 0, hu = 0, inv = false, lb = 0, lw = 255, lg = 1, cv } = l, lev = lb || lw < 255 || lg !== 1;
-  if (br || co || sa || te || ti || vi || cl || hu || inv || lev || cv) {
+  const { br = 0, co = 0, sa = 0, te = 0, ti = 0, vi = 0, cl = 0, bl = 0, hu = 0, inv = false, lb = 0, lw = 255, lg = 1, cv, gms, gmh, gmb = 0, gmw = 100 } = l, lev = lb || lw < 255 || lg !== 1, map = (gms || gmh) && [rgb(gms || INK[0]), rgb(gmh || INK[1])];
+  if (br || co || sa || te || ti || vi || cl || hu || inv || lev || cv || map) {
     const g = src.getContext('2d'), im = g.getImageData(0, 0, src.width, src.height), d = im.data;
     const soft = cl ? blurred(src, 14 * scale).getContext('2d').getImageData(0, 0, src.width, src.height).data : null;
     const k = co < 0 ? 1 + co / 130 : 1 + co / 60, gain = 2 ** (br / 60), s = 1 + sa / 100, warm = te * .45, punch = cl / 90;
@@ -50,6 +50,7 @@ function graded(src, l, scale) {
       if (hu) { const x = r, y = v, z = b; r = x * p + y * m + z * n; v = x * n + y * p + z * m; b = x * m + y * n + z * p; }
       const y = .3 * r + .59 * v + .11 * b;
       const z = vi ? s * (1 + vi / 100 * (1 - Math.min(1, (Math.max(r, v, b) - Math.min(r, v, b)) / 160))) : s; d[i] = y + (r - y) * z; d[i + 1] = y + (v - y) * z; d[i + 2] = y + (b - y) * z;
+      if (map) { const t = Math.max(0, Math.min(1, ((.3 * d[i] + .59 * d[i + 1] + .11 * d[i + 2]) / 2.55 - gmb) / Math.max(1, gmw - gmb))), [a, c] = map; for (let j = 0; j < 3; j++) d[i + j] = a[j] + (c[j] - a[j]) * t; }
     }
     g.putImageData(im, 0, 0);
   }
@@ -109,7 +110,8 @@ function shattered(src, l, scale, pad) {
   }
   return out;
 }
-const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk'];
+const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk', 'gms', 'gmh', 'gmb', 'gmw'];
+const INK = ['#121512', '#e9ece8']; // Gradient Map's starting colours: ink black and paper white
 function smear(src, n, move) { const out = canvas(src.width, src.height), g = out.getContext('2d'); for (let i = 0; i < n; i++) { g.save(); g.globalAlpha = 1 / (i + 1); move(g, i / (n - 1) - .5); g.drawImage(src, 0, 0); g.restore(); } return out; }
 function curve(p) { // smooth line through the points, as 256 values
   const n = p.length, out = new Float32Array(256), h = [], m = [], t = []; for (let i = 0; i < n - 1; i++) { h[i] = Math.max(1, p[i + 1][0] - p[i][0]); m[i] = (p[i + 1][1] - p[i][1]) / h[i]; } t[0] = m[0]; t[n - 1] = m[n - 2]; for (let i = 1; i < n - 1; i++) t[i] = m[i - 1] * m[i] <= 0 ? 0 : 2 / (1 / m[i - 1] + 1 / m[i]);
