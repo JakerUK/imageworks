@@ -112,6 +112,20 @@ function engraved(src, l, scale) {
   }
   g.putImageData(im, 0, 0); return out;
 }
+// printed dots on a turned grid, bigger where the picture is darker
+function halftoned(src, l, scale, pad) {
+  const cell = Math.max(2, l.ht * scale), a = (l.hta ?? 45) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), w = src.width, h = src.height, left = pad * scale + l.w * scale * (l.htf || 0) / 100;
+  const px = blurred(src, cell / 3).getContext('2d').getImageData(0, 0, w, h).data, out = canvas(w, h), g = out.getContext('2d'), grey = l.htg !== false, far = Math.ceil(Math.hypot(w, h) / 2 / cell) * cell;
+  g.drawImage(src, 0, 0); g.beginPath(); g.rect(left, 0, w - left, h); g.clip(); g.fillStyle = grey ? INK[1] : '#ffffff'; g.fillRect(0, 0, w, h); g.fillStyle = INK[0];
+  for (let v = -far; v <= far; v += cell) for (let u = -far; u <= far; u += cell) {
+    const x = w / 2 + u * cos - v * sin, y = h / 2 + u * sin + v * cos; if (x < -cell || y < -cell || x > w + cell || y > h + cell) continue;
+    const i = (Math.max(0, Math.min(h - 1, Math.round(y))) * w + Math.max(0, Math.min(w - 1, Math.round(x)))) * 4; if (px[i + 3] < 8) continue;
+    const dark = 1 - (grey ? .3 * px[i] + .59 * px[i + 1] + .11 * px[i + 2] : Math.min(px[i], px[i + 1], px[i + 2])) / 255; if (dark < .02) continue;
+    if (!grey) g.fillStyle = `rgb(${[0, 1, 2].map((c) => 255 - (255 - px[i + c]) / dark)})`; // strong enough that dot and paper mix back to the true colour
+    g.beginPath(); g.arc(x, y, Math.sqrt(dark) * cell * (.564 + .15 * dark ** 4), 0, 7); g.fill(); // ink covers as much of the paper as the picture is dark
+  }
+  g.globalCompositeOperation = 'destination-in'; g.drawImage(src, 0, 0); return out; // keep the layer's own shape
+}
 // breaking apart: square pieces that drift off, turn and shrink, more the further right they are
 function shattered(src, l, scale, pad) {
   const size = Math.max(3, (l.brks || 40) * scale), far = l.brk * scale, top = pad * scale, end = top + l.w * scale, from = top + l.w * scale * (l.brkf ?? 40) / 100, rnd = rand(7);
@@ -124,7 +138,9 @@ function shattered(src, l, scale, pad) {
   }
   return out;
 }
-const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk', 'gms', 'gmh', 'gmb', 'gmw', 'eng'];
+const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk', 'gms', 'gmh', 'gmb', 'gmw', 'eng', 'ht'];
+// effects of one kind sit under one name with a drop down: a new one joins a group here
+const LOOKS = { stylise: ['Stylise', ['dit', 'ht', 'eng', 'num', 'brk', 'pix']], blur: ['Blur', ['bl', 'bx', 'mb', 'zb']] }, GROUPED = Object.values(LOOKS).flatMap((g) => g[1]);
 const INK = ['#121512', '#e9ece8']; // Gradient Map's starting colours: ink black and paper white
 function smear(src, n, move) { const out = canvas(src.width, src.height), g = out.getContext('2d'); for (let i = 0; i < n; i++) { g.save(); g.globalAlpha = 1 / (i + 1); move(g, i / (n - 1) - .5); g.drawImage(src, 0, 0); g.restore(); } return out; }
 function curve(p) { // smooth line through the points, as 256 values
@@ -259,7 +275,20 @@ const SHAPES = {
 /* ---------- backgrounds and light: c, c2 = colours, amt = strength 0-100, sz = size 0-100, ang = angle ---------- */
 function rand(seed) { let s = seed * 9301 + 49297; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
 const radial = (g, w, h, stops, r = .5, x = .5, y = .5) => { g.save(); g.translate(w * x, h * y); g.scale(w, h); const f = g.createRadialGradient(0, 0, 0, 0, 0, r); stops.forEach(([o, c]) => f.addColorStop(o, c)); g.fillStyle = f; g.fillRect(-x, -y, 1, 1); g.restore(); };
+// worn, retro and archive looks laid over a picture, all drawn here (no image files). Variation deals a fresh set
+const blot = (g, x, y, r, c, a) => { const f = g.createRadialGradient(x, y, 0, x, y, r); f.addColorStop(0, rgba(c, a)); f.addColorStop(1, rgba(c, 0)); g.fillStyle = f; g.fillRect(x - r, y - r, r * 2, r * 2); };
+const OVERLAYS = {
+  dust: ['Dust', (g, l, r, u) => { g.fillStyle = g.strokeStyle = l.c; const z = u * (.4 + l.sz / 60); for (let i = 0; i < l.amt * 14; i++) { g.globalAlpha = .25 + r() * .75; g.beginPath(); g.arc(r() * l.w, r() * l.h, z * (.5 + r() ** 5 * 5), 0, TAU); g.fill(); } g.lineWidth = z * .7; for (let i = 0; i < l.amt / 4; i++) { let x = r() * l.w, y = r() * l.h, a = r() * TAU; g.globalAlpha = .5 + r() * .5; g.beginPath(); g.moveTo(x, y); for (let j = 0; j < 7; j++) { a += (r() - .5) * 1.8; x += Math.cos(a) * z * 5; y += Math.sin(a) * z * 5; g.lineTo(x, y); } g.stroke(); } }, { c: '#ffffff', amt: 40, sz: 50 }],
+  scratches: ['Scratches', (g, l, r, u) => { g.strokeStyle = l.c; const z = u * (.3 + l.sz / 80); for (let i = 0; i < l.amt * .9; i++) { const long = r() < .25, x = r() * l.w, y = long ? -l.h * .1 : r() * l.h, d = long ? l.h * (.5 + r() * .7) : l.h * (.02 + r() * .14), lean = (r() - .5) * (long ? l.w * .03 : d * .9); g.globalAlpha = .2 + r() * .7; g.lineWidth = z * (.4 + r() * 1.4); g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + lean + (r() - .5) * z * 12, y + d / 2, x + lean, y + d); g.stroke(); } }, { c: '#ffffff', amt: 40, sz: 50 }],
+  creases: ['Folded paper', (g, l, r, u) => { const band = (x, y, a, long, wide, k) => { g.save(); g.translate(x, y); g.rotate(a); const f = g.createLinearGradient(0, -wide, 0, wide); f.addColorStop(0, 'rgba(0,0,0,0)'); f.addColorStop(.48, `rgba(0,0,0,${k})`); f.addColorStop(.52, `rgba(255,255,255,${k})`); f.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = f; g.fillRect(-long / 2, -wide, long, wide * 2); g.restore(); }; const k = l.amt / 100, wide = u * (10 + l.sz); band(l.w * (.47 + r() * .06), l.h / 2, Math.PI / 2, l.h * 1.1, wide, k); band(l.w / 2, l.h * (.46 + r() * .08), 0, l.w * 1.1, wide, k); for (let i = 0; i < 9; i++) band(r() * l.w, r() * l.h, r() * TAU, l.w * (.05 + r() * .15), wide * (.15 + r() * .2), k * .3); }, { amt: 70, sz: 40, blend: 'overlay' }],
+  paper: ['Aged paper', (g, l, r, u) => { const k = l.amt / 100; g.globalAlpha = k; g.fillStyle = l.c; g.fillRect(0, 0, l.w, l.h); g.globalAlpha = 1; for (let i = 0; i < 70; i++) blot(g, r() * l.w, r() * l.h, u * (30 + r() * l.sz * 4), '#8a6a3a', k * r() * .35); radial(g, l.w, l.h, [[0, 'rgba(90,60,25,0)'], [.5, 'rgba(90,60,25,0)'], [1, `rgba(90,60,25,${k * .8})`]], .72); g.fillStyle = '#5c4326'; for (let i = 0; i < 2500; i++) { g.globalAlpha = r() * k * .6; g.fillRect(r() * l.w, r() * l.h, u * (1 + r() * 2), u * (1 + r() * 2)); } }, { c: '#e6d3a8', amt: 75, sz: 50, blend: 'multiply' }],
+  stains: ['Stains', (g, l, r, u) => { const k = l.amt / 100; for (let i = 0; i < 9; i++) { const x = r() * l.w, y = r() * l.h, q = u * (25 + r() * l.sz * 3.5), ring = () => { g.beginPath(); for (let a = 0, j = 0; j <= 40; j++, a = j / 40 * TAU) { const m = q * (1 + Math.sin(a * 3 + i) * .08 + Math.sin(a * 7 + i * 2) * .05); g.lineTo(x + Math.cos(a) * m, y + Math.sin(a) * m); } g.closePath(); }; ring(); g.fillStyle = rgba(l.c, k * .35); g.fill(); g.strokeStyle = rgba(l.c, k * .8); g.lineWidth = u * (1.5 + r() * 4); g.stroke(); } }, { c: '#8a5a24', amt: 60, sz: 50, blend: 'multiply' }],
+  leak: ['Light leak', (g, l, r) => { const k = l.amt / 100, q = Math.max(l.w, l.h) * (.25 + l.sz / 160), side = r() < .5 ? 0 : l.w; blot(g, side, l.h * r(), q, l.c, k); blot(g, side ? side - l.w * .08 : l.w * .08, l.h * r(), q * .7, '#ffd23d', k * .8); blot(g, l.w - side, l.h * r(), q * .6, '#ff2d6f', k * .6); }, { c: '#ff6a1f', amt: 90, sz: 50, blend: 'screen' }],
+  scan: ['VHS scanlines', (g, l, r, u) => { const k = l.amt / 100, gap = Math.max(2, u * (2 + l.sz / 12)); g.fillStyle = rgba('#000000', k * .6); for (let y = 0; y < l.h; y += gap * 2) g.fillRect(0, y, l.w, gap); for (let i = 0; i < 5; i++) { const y = r() * l.h, tall = gap * (1 + r() * 5); for (let j = 0; j < 260; j++) { g.fillStyle = rgba(r() < .15 ? '#ff3df0' : r() < .2 ? '#3dfbff' : l.c, r() * k); g.fillRect(r() * l.w, y + r() * tall, u * (4 + r() * 50), Math.max(1, gap / 3)); } } }, { c: '#ffffff', amt: 55, sz: 40 }],
+  frame: ['Film frame', (g, l, r, u) => { const m = u * (15 + l.sz), soft = (k, a) => { g.globalAlpha = a; g.fillStyle = l.c; g.beginPath(); g.rect(0, 0, l.w, l.h); const q = m * k; for (let i = 0, n = 240; i <= n; i++) { const t = i / n * TAU, c = Math.cos(t), s = Math.sin(t), j = (r() - .5) * m * .12; g[i ? 'lineTo' : 'moveTo'](l.w / 2 + Math.sign(c) * Math.abs(c) ** .12 * (l.w / 2 - q) + j, l.h / 2 + Math.sign(s) * Math.abs(s) ** .12 * (l.h / 2 - q) + j); } g.fill('evenodd'); }; soft(1.35, l.amt / 250); soft(1, l.amt / 100); }, { c: '#0c0a08', amt: 100, sz: 25 }],
+};
 const FILLS = {
+  overlay: ['Overlay', (g, l) => { g.save(); g.beginPath(); g.rect(0, 0, l.w, l.h); g.clip(); OVERLAYS[l.look][1](g, l, rand(3 + (l.ang || 0)), l.w / 1000); g.restore(); }, {}],
   solid: ['Solid colour', (g, l) => { g.fillStyle = l.c; g.fillRect(0, 0, l.w, l.h); }, { c: '#141414' }],
   linear: ['Gradient', (g, l) => { const a = l.ang * Math.PI / 180, x = Math.cos(a) * l.w / 2, y = Math.sin(a) * l.h / 2, f = g.createLinearGradient(l.w / 2 - x, l.h / 2 - y, l.w / 2 + x, l.h / 2 + y); f.addColorStop(0, l.c); f.addColorStop(1, l.c2); g.fillStyle = f; g.fillRect(0, 0, l.w, l.h); }, { c: '#111111', c2: '#ffffff', ang: 90 }],
   radial: ['Radial gradient', (g, l) => radial(g, l.w, l.h, [[0, l.c], [1, l.c2]], .25 + l.sz / 100), { c: '#3b3b46', c2: '#08080a', sz: 45 }],
@@ -343,8 +372,9 @@ const reach = (l) => (l.ol || 0) + (l.type === 'image' ? 0 : (l.bl || 0) * 3 + (
 // the layer style: blurs, overlays, inner light, stroke, glow and shadow, put on an already painted canvas
 function dress(base, l, m, scale, pad) {
   const w = base.width, h = base.height;
-  if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && !l.feather && (l.bl || l.bx) && !l.mb && !l.zb && !l.pix && !l.num && !l.dit && !l.brk && !l.eng) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
+  if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && !l.feather && (l.bl || l.bx) && !l.mb && !l.zb && !l.pix && !l.num && !l.dit && !l.brk && !l.eng && !l.ht) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
   if (l.eng) base = engraved(base, l, scale);
+  if (l.ht) base = halftoned(base, l, scale, pad);
   if (l.num) base = numbered(base, l, scale, pad);
   if (l.dit) base = dithered(base, l, scale, pad);
   if (l.brk) base = shattered(base, l, scale, pad);
@@ -365,7 +395,7 @@ function dress(base, l, m, scale, pad) {
   }
   return base;
 }
-const styledFolder = (l) => l?.type === 'group' && ['bl', 'bx', 'eng', 'num', 'dit', 'brk', 'ol', 'is', 'ig', 'go', 'ov', 'gl', 'sh'].some((k) => l[k]);
+const styledFolder = (l) => l?.type === 'group' && [...GROUPED, 'ol', 'is', 'ig', 'go', 'ov', 'gl', 'sh'].some((k) => l[k]);
 // a folder with a style is painted as one picture, then dressed like a layer
 function folderSprite(f, kids, scale, cache) {
   const seen = kids.filter((l) => !l.hide && l.type !== 'adjust'); if (!seen.length) return;
@@ -400,8 +430,8 @@ function compose(c, layers, scale, { cache } = {}) {
   const folder = new Map(layers.filter((l) => l.type === 'group').map((l) => [l.id, l])), gone = (l) => l.hide || folder.get(l.in)?.hide, clear = (l) => (l.op ?? 1) * (folder.get(l.in)?.op ?? 1);
   const put1 = (g, c, l, op, blend) => {
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = op; g.globalCompositeOperation = blend || 'source-over';
-    if (l.type === 'adjust') { let t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); t = graded(t, l, scale); const page = { ...l, w: W, h: H, whole: true }; if (l.num) t = numbered(t, page, scale, 0); if (l.dit) t = dithered(t, page, scale, 0); // an overlay: its grid stays on the page and reads whatever is below
-      const m = l.mask && !l.nomask && assets.get(l.mask); if (m) { const q = t.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } g.drawImage(t, 0, 0); return; }
+    if (l.type === 'adjust') { let t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); t = graded(t, l, scale); const page = { ...l, w: W, h: H, whole: true }; if (l.eng) t = engraved(t, page, scale); if (l.ht) t = halftoned(t, page, scale, 0); if (l.num) t = numbered(t, page, scale, 0); if (l.dit) t = dithered(t, page, scale, 0); let under1; if (l.brk) { under1 = t; t = shattered(t, page, scale, 0); } // an overlay: its grid stays on the page and reads whatever is below
+      const m = l.mask && !l.nomask && assets.get(l.mask); if (m) { const q = t.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } if (l.brk) { g.globalCompositeOperation = 'destination-out'; if (m) { const q = under1.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } g.drawImage(under1, 0, 0); g.globalCompositeOperation = blend || 'source-over'; } g.drawImage(t, 0, 0); return; }
     const s = sprite(l, scale, cache); place(g, l, scale); g.drawImage(s.c, -l.w / 2 - s.pad, -l.h / 2 - s.pad, s.c.width / scale, s.c.height / scale);
   };
   for (let i = 0; i < layers.length; i++) {

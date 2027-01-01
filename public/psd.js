@@ -21,7 +21,7 @@ function psStyles(l, fx, miss) { // Photoshop's layer effects, as this editor's 
 const SMART = { bl: ['gaussian blur', 'Gaussian Blur...'], bx: ['box blur', 'Box Blur...'] };
 // Numbers, Dither and Break Up have no Photoshop filter. The untouched photo goes inside the layer and our
 // settings go in the file's XMP, so Imageworks can switch them again after reopening
-const LIVE = ['eng', 'num', 'dit', 'brk'], KEPT = () => [...ADJUSTS, 'mba', 'numf', 'numg', 'ditf', 'ditg', 'engo', 'engs', 'brks', 'brkf', 'type', 'of', 'off', 'x', 'y', 'w', 'h', 'rot', 'fx', 'fy'];
+const LIVE = ['ht', 'eng', 'num', 'dit', 'brk'], KEPT = () => [...ADJUSTS, 'mba', 'numf', 'numg', 'ditf', 'ditg', 'engo', 'engs', 'hta', 'htf', 'htg', 'brks', 'brkf', 'type', 'of', 'off', 'x', 'y', 'w', 'h', 'rot', 'fx', 'fy'];
 const toXmp = (v) => `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:iw="https://imageworks.jakeralph.co.uk/ns/" iw:fx="${encodeURIComponent(JSON.stringify(v))}"/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
 const fromXmp = (s) => { try { return JSON.parse(decodeURIComponent(/iw:fx="([^"]*)"/.exec(s)[1])); } catch { return {}; } };
 async function smartLive(q, files, saved) {
@@ -132,9 +132,9 @@ async function packPSD() {
     const o = { name: l.name, opacity: l.op ?? 1, hidden: !!l.hide, blendMode: back[l.blend] || (l.blend && l.blend !== 'source-over' ? l.blend : 'normal'), clipping: !!l.clip };
     if (l.type === 'group') { const fx = psFx(l, true); if (Object.keys(fx).length) o.effects = fx; if (l.bl || l.bx) left.add(`Not included: the blur on ${l.name}`); top.push({ ...o, blendMode: 'pass through', clipping: false, opened: !l.shut, children: kids.get(l.id) || [] }); continue; }
     const to = l.in ? kids.get(l.in) || kids.set(l.in, []).get(l.in) : top;
-    if (l.type === 'adjust' && ['num', 'dit'].some((k) => l[k] || l.off?.[k])) { // Photoshop has no such adjustment: it gets the picture of it, and our settings bring the live one back
-      const on = l.num || l.dit, full = canvas(W, H); compose(full, layers.slice(0, layers.indexOf(l) + 1).map((q) => (q === l ? { ...l, hide: false, op: 1, blend: undefined, clip: undefined, in: undefined } : q)), 1);
-      const from = on ? Math.round(W * ((l.num ? l.numf : l.ditf) || 0) / 100) : 0, cv = canvas(on ? W - from : 1, on ? H : 1); if (on) cv.getContext('2d').drawImage(full, -from, 0);
+    if (l.type === 'adjust' && GROUPED.some((k) => l[k] || l.off?.[k])) { // Photoshop has no such adjustment: it gets the picture of it, and our settings bring the live one back
+      const on = GROUPED.some((k) => l[k]), full = canvas(W, H); compose(full, layers.slice(0, layers.indexOf(l) + 1).map((q) => (q === l ? { ...l, hide: false, op: 1, blend: undefined, clip: undefined, in: undefined } : q)), 1);
+      const from = on ? Math.round(W * ((l.num ? l.numf : l.dit ? l.ditf : l.ht ? l.htf : 0) || 0) / 100) : 0, cv = canvas(on ? W - from : 1, on ? H : 1); if (on) cv.getContext('2d').drawImage(full, -from, 0);
       const id = crypto.randomUUID(), at = [0, 0, W, 0, W, H, 0, H]; saved[id] = { at, l: Object.fromEntries(KEPT().filter((n) => l[n] !== undefined).map((n) => [n, l[n]])) };
       linked.push({ id, name: `${l.name}.png`, type: 'png ', creator: '8BIM', data: new Uint8Array(await (await toBlob(canvas(1, 1), 'image/png')).arrayBuffer()) });
       to.push({ ...o, left: from, top: 0, right: from + cv.width, bottom: cv.height, canvas: cv, placedLayer: { id, placed: crypto.randomUUID(), type: 'raster', transform: at, nonAffineTransform: at, width: W, height: H, resolution: { value: 72, units: 'Density' } } }); continue;
