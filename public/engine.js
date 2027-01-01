@@ -139,6 +139,8 @@ function shattered(src, l, scale, pad) {
   return out;
 }
 const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk', 'gms', 'gmh', 'gmb', 'gmw', 'eng', 'ht'];
+// effects of one kind sit under one name with a drop down: a new one joins a group here
+const LOOKS = { stylise: ['Stylise', ['dit', 'ht', 'eng', 'num', 'brk', 'pix']], blur: ['Blur', ['bl', 'bx', 'mb', 'zb']] }, GROUPED = Object.values(LOOKS).flatMap((g) => g[1]);
 const INK = ['#121512', '#e9ece8']; // Gradient Map's starting colours: ink black and paper white
 function smear(src, n, move) { const out = canvas(src.width, src.height), g = out.getContext('2d'); for (let i = 0; i < n; i++) { g.save(); g.globalAlpha = 1 / (i + 1); move(g, i / (n - 1) - .5); g.drawImage(src, 0, 0); g.restore(); } return out; }
 function curve(p) { // smooth line through the points, as 256 values
@@ -380,7 +382,7 @@ function dress(base, l, m, scale, pad) {
   }
   return base;
 }
-const styledFolder = (l) => l?.type === 'group' && ['bl', 'bx', 'eng', 'ht', 'num', 'dit', 'brk', 'ol', 'is', 'ig', 'go', 'ov', 'gl', 'sh'].some((k) => l[k]);
+const styledFolder = (l) => l?.type === 'group' && [...GROUPED, 'ol', 'is', 'ig', 'go', 'ov', 'gl', 'sh'].some((k) => l[k]);
 // a folder with a style is painted as one picture, then dressed like a layer
 function folderSprite(f, kids, scale, cache) {
   const seen = kids.filter((l) => !l.hide && l.type !== 'adjust'); if (!seen.length) return;
@@ -415,8 +417,8 @@ function compose(c, layers, scale, { cache } = {}) {
   const folder = new Map(layers.filter((l) => l.type === 'group').map((l) => [l.id, l])), gone = (l) => l.hide || folder.get(l.in)?.hide, clear = (l) => (l.op ?? 1) * (folder.get(l.in)?.op ?? 1);
   const put1 = (g, c, l, op, blend) => {
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = op; g.globalCompositeOperation = blend || 'source-over';
-    if (l.type === 'adjust') { let t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); t = graded(t, l, scale); const page = { ...l, w: W, h: H, whole: true }; if (l.num) t = numbered(t, page, scale, 0); if (l.dit) t = dithered(t, page, scale, 0); // an overlay: its grid stays on the page and reads whatever is below
-      const m = l.mask && !l.nomask && assets.get(l.mask); if (m) { const q = t.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } g.drawImage(t, 0, 0); return; }
+    if (l.type === 'adjust') { let t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); t = graded(t, l, scale); const page = { ...l, w: W, h: H, whole: true }; if (l.eng) t = engraved(t, page, scale); if (l.ht) t = halftoned(t, page, scale, 0); if (l.num) t = numbered(t, page, scale, 0); if (l.dit) t = dithered(t, page, scale, 0); let under1; if (l.brk) { under1 = t; t = shattered(t, page, scale, 0); } // an overlay: its grid stays on the page and reads whatever is below
+      const m = l.mask && !l.nomask && assets.get(l.mask); if (m) { const q = t.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } if (l.brk) { g.globalCompositeOperation = 'destination-out'; if (m) { const q = under1.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } g.drawImage(under1, 0, 0); g.globalCompositeOperation = blend || 'source-over'; } g.drawImage(t, 0, 0); return; }
     const s = sprite(l, scale, cache); place(g, l, scale); g.drawImage(s.c, -l.w / 2 - s.pad, -l.h / 2 - s.pad, s.c.width / scale, s.c.height / scale);
   };
   for (let i = 0; i < layers.length; i++) {
