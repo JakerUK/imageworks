@@ -31,6 +31,7 @@ window.mcp = (() => {
   async function create(q) {
     const id = newId(), mid = { x: W / 2, y: H / 2 };
     if (q.kind === 'background') { must(FILLS[q.fill || 'solid'], `No fill called ${q.fill}`); return { ...fill(q.fill || 'solid'), id, lock: false }; }
+    if (q.kind === 'overlay') { must(OVERLAYS[q.look], `No overlay called ${q.look}`); return { ...fill('overlay', { ...overlayOf(q.look), lock: false }), id }; }
     if (q.kind === 'text') return { ...text(must(q.text, 'Text layers need text'), mid.x, mid.y, q.size || Math.round(H / 8), { c: '#ffffff', align: 'center' }), id };
     if (q.kind === 'shape') { must(SHAPES[q.shape], `No shape called ${q.shape}`); return { ...shape(q.shape, mid.x, mid.y), id }; }
     if (q.kind === 'line') return { ...line(q), id };
