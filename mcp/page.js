@@ -35,7 +35,7 @@ window.mcp = (() => {
     if (q.kind === 'text') return { ...text(must(q.text, 'Text layers need text'), mid.x, mid.y, q.size || Math.round(H / 8), { c: '#ffffff', align: 'center' }), id };
     if (q.kind === 'shape') { must(SHAPES[q.shape], `No shape called ${q.shape}`); return { ...shape(q.shape, mid.x, mid.y), id }; }
     if (q.kind === 'line') return { ...line(q), id };
-    const over = { numbersOverlay: 'num', ditherOverlay: 'dit', halftoneOverlay: 'ht', engravingOverlay: 'eng', breakUpOverlay: 'brk' }[q.kind]; if (over) { const l = { type: 'adjust', of: 'stylise', id, name: FX[over][0], ...mid, w: W, h: H }; fxOn(l, over); return l; }
+    const over = { numbersOverlay: 'num', ditherOverlay: 'dit', halftoneOverlay: 'ht', lineHalftoneOverlay: 'ln', engravingOverlay: 'eng', breakUpOverlay: 'brk' }[q.kind]; if (over) { const l = { type: 'adjust', of: 'stylise', id, name: FX[over][0], ...mid, w: W, h: H }; fxOn(l, over); return l; }
     let asset, name, cover1 = false;
     if (q.kind === 'photo') { must(STOCK[q.stock], `No stock photo called ${q.stock}`); asset = await load(`stock/${q.stock}.webp`); name = STOCK[q.stock]; cover1 = true; }
     else if (q.kind === 'emoji') { must(EMOJI.includes(q.emoji), `No emoji called ${q.emoji}`); asset = await load(`emoji/${q.emoji}.svg`); name = q.emoji.replaceAll('-', ' '); }
@@ -52,7 +52,7 @@ window.mcp = (() => {
     const set = (from, to, l1 = l) => { if (q[from] !== undefined) l1[to] = q[from]; };
     set('opacity', 'op'); set('hidden', 'hide'); set('clip', 'clip'); set('rotate', 'rot'); set('flip', 'fx'); set('outline', 'ol'); set('outlineColor', 'olc');
     if (q.blur !== undefined) { if (q.blur) l.bl = q.blur; else if (l.bl) { l.off = { ...l.off, bl: l.bl }; l.bl = 0; } }
-    for (const [from, k, keys] of [['halftone', 'ht', { dotSize: 'ht', angle: 'hta', startsAt: 'htf', grey: 'htg' }], ['engraving', 'eng', { lineSpacing: 'eng', outlines: 'engo', shading: 'engs' }], ['dither', 'dit', { blockSize: 'dit', startsAt: 'ditf', grey: 'ditg' }], ['numbers', 'num', { cellSize: 'num', startsAt: 'numf', grey: 'numg' }], ['breakUp', 'brk', { distance: 'brk', pieceSize: 'brks', startsAt: 'brkf' }]]) { const v = q[from]; if (!v) continue; if (v.on === false) { fxOff(l, k); continue; } fxOn(l, k); for (const [a, b] of Object.entries(keys)) if (v[a] !== undefined) l[b] = v[a]; }
+    for (const [from, k, keys] of [['lineHalftone', 'ln', { lineSpacing: 'ln', contrast: 'lnc', whiteLines: 'lnw', noBackground: 'lnt' }], ['halftone', 'ht', { dotSize: 'ht', angle: 'hta', startsAt: 'htf', grey: 'htg' }], ['engraving', 'eng', { lineSpacing: 'eng', outlines: 'engo', shading: 'engs' }], ['dither', 'dit', { blockSize: 'dit', startsAt: 'ditf', grey: 'ditg' }], ['numbers', 'num', { cellSize: 'num', startsAt: 'numf', grey: 'numg' }], ['breakUp', 'brk', { distance: 'brk', pieceSize: 'brks', startsAt: 'brkf' }]]) { const v = q[from]; if (!v) continue; if (v.on === false) { fxOff(l, k); continue; } fxOn(l, k); for (const [a, b] of Object.entries(keys)) if (v[a] !== undefined) l[b] = v[a]; }
     if (q.blend !== undefined) { must(BLENDS.some(([b]) => b === q.blend), `No blend mode called ${q.blend}`); l.blend = q.blend === 'source-over' ? undefined : q.blend; }
     if (q.shadow) { const s = q.shadow; Object.assign(l, { sh: s.opacity ?? 60, shb: s.blur ?? 20, shd: s.distance ?? 14, sha: s.angle ?? 90, shc: s.color ?? '#000000' }); }
     if (q.glow) Object.assign(l, { gl: q.glow.size ?? 20, gls: q.glow.strength ?? 80, glc: q.glow.color ?? '#ffffff' });

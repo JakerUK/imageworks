@@ -126,6 +126,25 @@ function halftoned(src, l, scale, pad) {
   }
   g.globalCompositeOperation = 'destination-in'; g.drawImage(src, 0, 0); return out; // keep the layer's own shape
 }
+// line halftone: one line along each row, thick where the picture is dark and gone where it is light, in one flat colour
+function lined(src, l, scale, pad) {
+  const w = src.width, h = src.height, gap = Math.max(2, l.ln * scale), top = pad * scale, read = (c) => c.getContext('2d').getImageData(0, 0, w, h).data;
+  const px = read(blurred(src, gap / 4)), a = read(src), out = canvas(w, h), g = out.getContext('2d'), im = g.createImageData(w, h), d = im.data;
+  const lum = (j) => .3 * px[j] + .59 * px[j + 1] + .11 * px[j + 2], seen = new Uint32Array(256); let all = 0; for (let j = 0; j < px.length; j += 4) if (px[j + 3] > 200) { seen[Math.round(lum(j))]++; all++; }
+  // the picture's own darkest and lightest become the ends, so a dim photo still reads
+  const at = (part) => { let v = 0; for (let n = 0; v < 255 && (n += seen[v]) <= all * part; v++); return v; }, low = at(.02), span = Math.max(40, at(.98) - low), hard = 1 + (l.lnc ?? 20) / 100;
+  const [ink, paper] = INK.map(rgb), line = l.lnw ? paper : ink, back = l.lnw ? ink : paper, bare = l.lnt === true;
+  for (let y = 0, i = 0; y < h; y++) {
+    const mid = top + (Math.floor((y - top) / gap) + .5) * gap, row = Math.max(0, Math.min(h - 1, Math.round(mid))) * w * 4, from = Math.abs(y + .5 - mid);
+    for (let x = 0; x < w; x++, i += 4) {
+      if (!a[i + 3]) continue; const j = row + x * 4;
+      const t = Math.max(0, Math.min(1, ((lum(j) - low) / span - .5) * hard + .5));
+      const wide = (px[j + 3] < 8 ? 0 : l.lnw ? t : 1 - t) * gap * .875, v = wide < .35 ? 0 : Math.max(0, Math.min(1, wide / 2 - from + .5));
+      for (let c = 0; c < 3; c++) d[i + c] = bare ? line[c] : back[c] + (line[c] - back[c]) * v; d[i + 3] = a[i + 3] * (bare ? v : 1);
+    }
+  }
+  g.putImageData(im, 0, 0); return out;
+}
 // breaking apart: square pieces that drift off, turn and shrink, more the further right they are
 function shattered(src, l, scale, pad) {
   const size = Math.max(3, (l.brks || 40) * scale), far = l.brk * scale, top = pad * scale, end = top + l.w * scale, from = top + l.w * scale * (l.brkf ?? 40) / 100, rnd = rand(7);
@@ -138,9 +157,9 @@ function shattered(src, l, scale, pad) {
   }
   return out;
 }
-const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk', 'gms', 'gmh', 'gmb', 'gmw', 'eng', 'ht'];
+const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk', 'gms', 'gmh', 'gmb', 'gmw', 'eng', 'ht', 'ln'];
 // effects of one kind sit under one name with a drop down: a new one joins a group here
-const LOOKS = { stylise: ['Stylise', ['dit', 'ht', 'eng', 'num', 'brk', 'pix']], blur: ['Blur', ['bl', 'bx', 'mb', 'zb']] }, GROUPED = Object.values(LOOKS).flatMap((g) => g[1]);
+const LOOKS = { stylise: ['Stylise', ['dit', 'ht', 'ln', 'eng', 'num', 'brk', 'pix']], blur: ['Blur', ['bl', 'bx', 'mb', 'zb']] }, GROUPED = Object.values(LOOKS).flatMap((g) => g[1]);
 const INK = ['#121512', '#e9ece8']; // Gradient Map's starting colours: ink black and paper white
 function smear(src, n, move) { const out = canvas(src.width, src.height), g = out.getContext('2d'); for (let i = 0; i < n; i++) { g.save(); g.globalAlpha = 1 / (i + 1); move(g, i / (n - 1) - .5); g.drawImage(src, 0, 0); g.restore(); } return out; }
 function curve(p) { // smooth line through the points, as 256 values
@@ -394,9 +413,10 @@ const reach = (l) => (l.ol || 0) + (l.type === 'image' ? 0 : (l.bl || 0) * 3 + (
 // the layer style: blurs, overlays, inner light, stroke, glow and shadow, put on an already painted canvas
 function dress(base, l, m, scale, pad) {
   const w = base.width, h = base.height;
-  if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && !l.feather && (l.bl || l.bx) && !l.mb && !l.zb && !l.pix && !l.num && !l.dit && !l.brk && !l.eng && !l.ht) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
+  if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && !l.feather && (l.bl || l.bx) && !l.mb && !l.zb && !l.pix && !l.num && !l.dit && !l.brk && !l.eng && !l.ht && !l.ln) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
   if (l.eng) base = engraved(base, l, scale);
   if (l.ht) base = halftoned(base, l, scale, pad);
+  if (l.ln) base = lined(base, l, scale, pad);
   if (l.num) base = numbered(base, l, scale, pad);
   if (l.dit) base = dithered(base, l, scale, pad);
   if (l.brk) base = shattered(base, l, scale, pad);
@@ -452,7 +472,7 @@ function compose(c, layers, scale, { cache } = {}) {
   const folder = new Map(layers.filter((l) => l.type === 'group').map((l) => [l.id, l])), gone = (l) => l.hide || folder.get(l.in)?.hide, clear = (l) => (l.op ?? 1) * (folder.get(l.in)?.op ?? 1);
   const put1 = (g, c, l, op, blend) => {
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = op; g.globalCompositeOperation = blend || 'source-over';
-    if (l.type === 'adjust') { let t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); t = graded(t, l, scale); const page = { ...l, w: W, h: H, whole: true }; if (l.eng) t = engraved(t, page, scale); if (l.ht) t = halftoned(t, page, scale, 0); if (l.num) t = numbered(t, page, scale, 0); if (l.dit) t = dithered(t, page, scale, 0); let under1; if (l.brk) { under1 = t; t = shattered(t, page, scale, 0); } // an overlay: its grid stays on the page and reads whatever is below
+    if (l.type === 'adjust') { let t = canvas(c.width, c.height); t.getContext('2d').drawImage(c, 0, 0); t = graded(t, l, scale); const page = { ...l, w: W, h: H, whole: true }; if (l.eng) t = engraved(t, page, scale); if (l.ht) t = halftoned(t, page, scale, 0); if (l.ln) t = lined(t, page, scale, 0); if (l.num) t = numbered(t, page, scale, 0); if (l.dit) t = dithered(t, page, scale, 0); let under1; if (l.brk) { under1 = t; t = shattered(t, page, scale, 0); } // an overlay: its grid stays on the page and reads whatever is below
       const m = l.mask && !l.nomask && assets.get(l.mask); if (m) { const q = t.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } if (l.brk) { g.globalCompositeOperation = 'destination-out'; if (m) { const q = under1.getContext('2d'); q.setTransform(scale, 0, 0, scale, 0, 0); q.globalCompositeOperation = 'destination-in'; q.drawImage(m.img, l.x - l.w / 2, l.y - l.h / 2, l.w, l.h); } g.drawImage(under1, 0, 0); g.globalCompositeOperation = blend || 'source-over'; } g.drawImage(t, 0, 0); return; }
     const s = sprite(l, scale, cache); place(g, l, scale); g.drawImage(s.c, -l.w / 2 - s.pad, -l.h / 2 - s.pad, s.c.width / scale, s.c.height / scale);
   };
