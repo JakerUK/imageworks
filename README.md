@@ -18,4 +18,4 @@ There is no build step. The site is the `public/` folder.
 
 ## Licences
 
-Imageworks is MIT licensed. Bundled parts keep their own licences: see `public/fonts/NOTICE.txt`, `public/emoji/NOTICE.txt`, `public/cut/NOTICE.txt` and the header of `public/psdlib.js`. Stock photos are from Poly Haven (CC0) and NASA (public domain).
+Imageworks is MIT licensed. Bundled parts keep their own licences: see `public/fonts/NOTICE.txt`, `public/emoji/NOTICE.txt`, `public/overlays/NOTICE.txt`, `public/cut/NOTICE.txt` and the header of `public/psdlib.js`. Stock photos are from Poly Haven (CC0) and NASA (public domain).
