@@ -136,7 +136,7 @@ function snapper(e) {
   return (axis, at, near = 7 / zoom) => { let best = near, line; for (const g of goals[axis]) if (Math.abs(g - at) < best) { best = Math.abs(g - at); line = g; } return line === undefined ? null : { axis, line, off: best }; };
 }
 const nearest = (hits) => hits.filter(Boolean).sort((a, b) => a.off - b.off)[0];
-const SCALED = ['size', 'sw', 'rad', 'ol', 'ls', 'wrap', 'tall', 'gl', 'shb', 'shd', 'isb', 'isd', 'igb', 'bl', 'bx', 'mb', 'pix', 'eng', 'num', 'dit', 'brk', 'brks'];
+const SCALED = ['size', 'sw', 'rad', 'ol', 'ls', 'wrap', 'tall', 'gl', 'shb', 'shd', 'isb', 'isd', 'igb', 'bl', 'bx', 'mb', 'pix', 'eng', 'ht', 'num', 'dit', 'brk', 'brks'];
 function scaleLayer(l, o, k) { l.w = o.w * k; l.h = o.h * k; for (const q of SCALED) if (o[q]) l[q] = o[q] * k; }
 // turn layers about one point, from how they were ([layer, copy] pairs)
 function rotate(all, deg, [cx, cy]) { for (const [l, o] of all) { const [x, y] = turn(o.x - cx, o.y - cy, deg); Object.assign(l, { x: cx + x, y: cy + y, rot: (((o.rot || 0) + deg) % 360 + 540) % 360 - 180 }); } }

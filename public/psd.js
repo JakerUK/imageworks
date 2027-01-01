@@ -21,7 +21,7 @@ function psStyles(l, fx, miss) { // Photoshop's layer effects, as this editor's 
 const SMART = { bl: ['gaussian blur', 'Gaussian Blur...'], bx: ['box blur', 'Box Blur...'] };
 // Numbers, Dither and Break Up have no Photoshop filter. The untouched photo goes inside the layer and our
 // settings go in the file's XMP, so Imageworks can switch them again after reopening
-const LIVE = ['eng', 'num', 'dit', 'brk'], KEPT = () => [...ADJUSTS, 'mba', 'numf', 'numg', 'ditf', 'ditg', 'engo', 'engs', 'brks', 'brkf', 'type', 'of', 'off', 'x', 'y', 'w', 'h', 'rot', 'fx', 'fy'];
+const LIVE = ['ht', 'eng', 'num', 'dit', 'brk'], KEPT = () => [...ADJUSTS, 'mba', 'numf', 'numg', 'ditf', 'ditg', 'engo', 'engs', 'hta', 'htf', 'htg', 'brks', 'brkf', 'type', 'of', 'off', 'x', 'y', 'w', 'h', 'rot', 'fx', 'fy'];
 const toXmp = (v) => `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?><x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"><rdf:Description rdf:about="" xmlns:iw="https://imageworks.jakeralph.co.uk/ns/" iw:fx="${encodeURIComponent(JSON.stringify(v))}"/></rdf:RDF></x:xmpmeta><?xpacket end="w"?>`;
 const fromXmp = (s) => { try { return JSON.parse(decodeURIComponent(/iw:fx="([^"]*)"/.exec(s)[1])); } catch { return {}; } };
 async function smartLive(q, files, saved) {

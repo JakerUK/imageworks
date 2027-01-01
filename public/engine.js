@@ -112,6 +112,20 @@ function engraved(src, l, scale) {
   }
   g.putImageData(im, 0, 0); return out;
 }
+// printed dots on a turned grid, bigger where the picture is darker
+function halftoned(src, l, scale, pad) {
+  const cell = Math.max(2, l.ht * scale), a = (l.hta ?? 45) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a), w = src.width, h = src.height, left = pad * scale + l.w * scale * (l.htf || 0) / 100;
+  const px = blurred(src, cell / 3).getContext('2d').getImageData(0, 0, w, h).data, out = canvas(w, h), g = out.getContext('2d'), grey = l.htg !== false, far = Math.ceil(Math.hypot(w, h) / 2 / cell) * cell;
+  g.drawImage(src, 0, 0); g.beginPath(); g.rect(left, 0, w - left, h); g.clip(); g.fillStyle = grey ? INK[1] : '#ffffff'; g.fillRect(0, 0, w, h); g.fillStyle = INK[0];
+  for (let v = -far; v <= far; v += cell) for (let u = -far; u <= far; u += cell) {
+    const x = w / 2 + u * cos - v * sin, y = h / 2 + u * sin + v * cos; if (x < -cell || y < -cell || x > w + cell || y > h + cell) continue;
+    const i = (Math.max(0, Math.min(h - 1, Math.round(y))) * w + Math.max(0, Math.min(w - 1, Math.round(x)))) * 4; if (px[i + 3] < 8) continue;
+    const dark = 1 - (grey ? .3 * px[i] + .59 * px[i + 1] + .11 * px[i + 2] : Math.min(px[i], px[i + 1], px[i + 2])) / 255; if (dark < .02) continue;
+    if (!grey) g.fillStyle = `rgb(${[0, 1, 2].map((c) => 255 - (255 - px[i + c]) / dark)})`; // strong enough that dot and paper mix back to the true colour
+    g.beginPath(); g.arc(x, y, Math.sqrt(dark) * cell * (.564 + .15 * dark ** 4), 0, 7); g.fill(); // ink covers as much of the paper as the picture is dark
+  }
+  g.globalCompositeOperation = 'destination-in'; g.drawImage(src, 0, 0); return out; // keep the layer's own shape
+}
 // breaking apart: square pieces that drift off, turn and shrink, more the further right they are
 function shattered(src, l, scale, pad) {
   const size = Math.max(3, (l.brks || 40) * scale), far = l.brk * scale, top = pad * scale, end = top + l.w * scale, from = top + l.w * scale * (l.brkf ?? 40) / 100, rnd = rand(7);
@@ -124,7 +138,7 @@ function shattered(src, l, scale, pad) {
   }
   return out;
 }
-const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk', 'gms', 'gmh', 'gmb', 'gmw', 'eng'];
+const ADJUSTS = ['br', 'co', 'sa', 'te', 'ti', 'vi', 'cl', 'bl', 'bx', 'hu', 'inv', 'lb', 'lw', 'lg', 'cv', 'pix', 'mb', 'zb', 'shp', 'noi', 'num', 'dit', 'brk', 'gms', 'gmh', 'gmb', 'gmw', 'eng', 'ht'];
 const INK = ['#121512', '#e9ece8']; // Gradient Map's starting colours: ink black and paper white
 function smear(src, n, move) { const out = canvas(src.width, src.height), g = out.getContext('2d'); for (let i = 0; i < n; i++) { g.save(); g.globalAlpha = 1 / (i + 1); move(g, i / (n - 1) - .5); g.drawImage(src, 0, 0); g.restore(); } return out; }
 function curve(p) { // smooth line through the points, as 256 values
@@ -343,8 +357,9 @@ const reach = (l) => (l.ol || 0) + (l.type === 'image' ? 0 : (l.bl || 0) * 3 + (
 // the layer style: blurs, overlays, inner light, stroke, glow and shadow, put on an already painted canvas
 function dress(base, l, m, scale, pad) {
   const w = base.width, h = base.height;
-  if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && !l.feather && (l.bl || l.bx) && !l.mb && !l.zb && !l.pix && !l.num && !l.dit && !l.brk && !l.eng) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
+  if (ADJUSTS.some((k) => l[k])) { const soft = graded(base, l, scale); if (soft !== base && !m && l.type === 'image' && !l.feather && (l.bl || l.bx) && !l.mb && !l.zb && !l.pix && !l.num && !l.dit && !l.brk && !l.eng && !l.ht) { base.getContext('2d').setTransform(1, 0, 0, 1, 0, 0); base.getContext('2d').drawImage(soft, 0, 0); } else base = soft; } // a blurred photo keeps solid edges
   if (l.eng) base = engraved(base, l, scale);
+  if (l.ht) base = halftoned(base, l, scale, pad);
   if (l.num) base = numbered(base, l, scale, pad);
   if (l.dit) base = dithered(base, l, scale, pad);
   if (l.brk) base = shattered(base, l, scale, pad);
@@ -365,7 +380,7 @@ function dress(base, l, m, scale, pad) {
   }
   return base;
 }
-const styledFolder = (l) => l?.type === 'group' && ['bl', 'bx', 'eng', 'num', 'dit', 'brk', 'ol', 'is', 'ig', 'go', 'ov', 'gl', 'sh'].some((k) => l[k]);
+const styledFolder = (l) => l?.type === 'group' && ['bl', 'bx', 'eng', 'ht', 'num', 'dit', 'brk', 'ol', 'is', 'ig', 'go', 'ov', 'gl', 'sh'].some((k) => l[k]);
 // a folder with a style is painted as one picture, then dressed like a layer
 function folderSprite(f, kids, scale, cache) {
   const seen = kids.filter((l) => !l.hide && l.type !== 'adjust'); if (!seen.length) return;
