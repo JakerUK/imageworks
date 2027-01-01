@@ -277,8 +277,30 @@ function rand(seed) { let s = seed * 9301 + 49297; return () => (s = (s * 16807)
 const radial = (g, w, h, stops, r = .5, x = .5, y = .5) => { g.save(); g.translate(w * x, h * y); g.scale(w, h); const f = g.createRadialGradient(0, 0, 0, 0, 0, r); stops.forEach(([o, c]) => f.addColorStop(o, c)); g.fillStyle = f; g.fillRect(-x, -y, 1, 1); g.restore(); };
 // worn, retro and archive looks laid over a picture, all drawn here (no image files). Variation deals a fresh set
 const blot = (g, x, y, r, c, a) => { const f = g.createRadialGradient(x, y, 0, x, y, r); f.addColorStop(0, rgba(c, a)); f.addColorStop(1, rgba(c, 0)); g.fillStyle = f; g.fillRect(x - r, y - r, r * 2, r * 2); };
+// scanned overlays are pictures in overlays/, fetched the first time one is used
+const TEX = {};
+function texture(name) {
+  if (!TEX[name]) { const img = TEX[name] = new Image(); img.ready = new Promise((done) => { img.onload = () => { fontTick++; if (typeof refresh === 'function') refresh(); done(); }; img.onerror = done; }); img.src = `overlays/${name}.webp`; }
+  return TEX[name];
+}
+// fills the page, mirror-tiled so it can be shrunk with no seams; Variation slides and flips it
+const scanned = (g, l, r) => {
+  const t = texture(OVERLAYS[l.look][2].img); if (!t.naturalWidth) return;
+  const k = Math.max(l.w / t.naturalWidth, l.h / t.naturalHeight) * Math.max(.1, l.sz / 50), w = t.naturalWidth * k, h = t.naturalHeight * k;
+  const x = l.ang ? -r() * w * 2 : (l.w - w) / 2, y = l.ang ? -r() * h * 2 : (l.h - h) / 2;
+  g.globalAlpha = l.amt / 100;
+  for (let i = Math.floor(-x / w); x + i * w < l.w; i++) for (let j = Math.floor(-y / h); y + j * h < l.h; j++) { g.save(); g.translate(x + (i + (i & 1)) * w, y + (j + (j & 1)) * h); g.scale(i & 1 ? -1 : 1, j & 1 ? -1 : 1); g.drawImage(t, 0, 0, w, h); g.restore(); }
+};
+const scan = (name, img, blend, amt = 100) => [name, scanned, { img, blend, amt, sz: 50 }];
 const OVERLAYS = {
-  dust: ['Dust', (g, l, r, u) => { g.fillStyle = g.strokeStyle = l.c; const z = u * (.4 + l.sz / 60); for (let i = 0; i < l.amt * 14; i++) { g.globalAlpha = .25 + r() * .75; g.beginPath(); g.arc(r() * l.w, r() * l.h, z * (.5 + r() ** 5 * 5), 0, TAU); g.fill(); } g.lineWidth = z * .7; for (let i = 0; i < l.amt / 4; i++) { let x = r() * l.w, y = r() * l.h, a = r() * TAU; g.globalAlpha = .5 + r() * .5; g.beginPath(); g.moveTo(x, y); for (let j = 0; j < 7; j++) { a += (r() - .5) * 1.8; x += Math.cos(a) * z * 5; y += Math.sin(a) * z * 5; g.lineTo(x, y); } g.stroke(); } }, { c: '#ffffff', amt: 40, sz: 50 }],
+  filmDust: scan('Film dust', 'film-dust', 'screen'),
+  filmScratches: scan('Film scratches', 'film-scratches', 'screen'),
+  filmWear: scan('Film wear', 'film-wear', 'screen'),
+  crumpled: scan('Crumpled paper', 'crumpled-paper', 'multiply'),
+  oldPage: scan('Old page', 'old-page', 'multiply'),
+  splatter: scan('Ink splatter', 'ink-splatter', 'multiply', 80),
+  grime: scan('Grime', 'grime', 'multiply', 70),
+  dust: ['Dust', (g, l, r, u) => { g.fillStyle = g.strokeStyle = l.c; const z = u * (.15 + l.sz / 70); for (let i = 0; i < l.amt * 14; i++) { g.globalAlpha = .25 + r() * .75; g.beginPath(); g.arc(r() * l.w, r() * l.h, z * (.5 + r() ** 5 * 1.8), 0, TAU); g.fill(); } g.lineWidth = z * .7; for (let i = 0; i < l.amt / 4; i++) { let x = r() * l.w, y = r() * l.h, a = r() * TAU; g.globalAlpha = .5 + r() * .5; g.beginPath(); g.moveTo(x, y); for (let j = 0; j < 7; j++) { a += (r() - .5) * 1.8; x += Math.cos(a) * z * 5; y += Math.sin(a) * z * 5; g.lineTo(x, y); } g.stroke(); } }, { c: '#ffffff', amt: 40, sz: 45 }],
   scratches: ['Scratches', (g, l, r, u) => { g.strokeStyle = l.c; const z = u * (.3 + l.sz / 80); for (let i = 0; i < l.amt * .9; i++) { const long = r() < .25, x = r() * l.w, y = long ? -l.h * .1 : r() * l.h, d = long ? l.h * (.5 + r() * .7) : l.h * (.02 + r() * .14), lean = (r() - .5) * (long ? l.w * .03 : d * .9); g.globalAlpha = .2 + r() * .7; g.lineWidth = z * (.4 + r() * 1.4); g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + lean + (r() - .5) * z * 12, y + d / 2, x + lean, y + d); g.stroke(); } }, { c: '#ffffff', amt: 40, sz: 50 }],
   creases: ['Folded paper', (g, l, r, u) => { const band = (x, y, a, long, wide, k) => { g.save(); g.translate(x, y); g.rotate(a); const f = g.createLinearGradient(0, -wide, 0, wide); f.addColorStop(0, 'rgba(0,0,0,0)'); f.addColorStop(.48, `rgba(0,0,0,${k})`); f.addColorStop(.52, `rgba(255,255,255,${k})`); f.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = f; g.fillRect(-long / 2, -wide, long, wide * 2); g.restore(); }; const k = l.amt / 100, wide = u * (10 + l.sz); band(l.w * (.47 + r() * .06), l.h / 2, Math.PI / 2, l.h * 1.1, wide, k); band(l.w / 2, l.h * (.46 + r() * .08), 0, l.w * 1.1, wide, k); for (let i = 0; i < 9; i++) band(r() * l.w, r() * l.h, r() * TAU, l.w * (.05 + r() * .15), wide * (.15 + r() * .2), k * .3); }, { amt: 70, sz: 40, blend: 'overlay' }],
   paper: ['Aged paper', (g, l, r, u) => { const k = l.amt / 100; g.globalAlpha = k; g.fillStyle = l.c; g.fillRect(0, 0, l.w, l.h); g.globalAlpha = 1; for (let i = 0; i < 70; i++) blot(g, r() * l.w, r() * l.h, u * (30 + r() * l.sz * 4), '#8a6a3a', k * r() * .35); radial(g, l.w, l.h, [[0, 'rgba(90,60,25,0)'], [.5, 'rgba(90,60,25,0)'], [1, `rgba(90,60,25,${k * .8})`]], .72); g.fillStyle = '#5c4326'; for (let i = 0; i < 2500; i++) { g.globalAlpha = r() * k * .6; g.fillRect(r() * l.w, r() * l.h, u * (1 + r() * 2), u * (1 + r() * 2)); } }, { c: '#e6d3a8', amt: 75, sz: 50, blend: 'multiply' }],

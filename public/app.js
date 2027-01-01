@@ -48,6 +48,7 @@ function shift(d) { const s = chosen(); for (const l of d > 0 ? s.reverse() : s)
 const loaded = new Set();
 const fontsOf = (l) => [l.font, ...(l.runs || []).map(([, s]) => s.font).filter(Boolean)];
 async function needFonts() {
+  await Promise.all(layers.map((l) => l.kind === 'overlay' && OVERLAYS[l.look]?.[2].img).filter(Boolean).map((n) => texture(n).ready)); // export waits for scans too
   const want = new Set(layers.filter((l) => l.type === 'text' || l.label).flatMap((l) => (l.label ? 'montserrat' : fontsOf(l))));
   const fresh = [...want].filter((f) => FONTS[f] && !loaded.has(f)); if (!fresh.length) return;
   await Promise.all(fresh.map((f) => document.fonts.load(`${FONTS[f][1]} 40px "${FONTS[f][0]}"`).then(() => loaded.add(f)).catch(() => {}))); fontTick++;
